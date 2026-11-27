@@ -1153,7 +1153,7 @@ export class Tribe {
       if (visible && dist < 100) {
         if (c.wolf) {
           const mode = c.state === 'attack' ? 'attack' : c.roarT > 7.6 ? 'roar' : c.clip === 'run' ? 'run' : c.clip === 'walk' ? 'walk' : 'idle';
-          c.wolf.updateAnim(dt, { mode, speed: c.speed, attack: c.attackT / cfg.attackTime, bite: cfg.windup / cfg.attackTime });
+          c.wolf.updateAnim(dt, { mode, speed: c.speed, attack: c.attackT / cfg.attackTime, bite: cfg.windup / cfg.attackTime, look: dist < 30 ? wrapAngle(toPlayer - c.heading) : 0 });
         } else c.mixer.update(dt);
       }
       if (c.wolf) for (const f of c.wolf.fx) f.points.visible = visible;

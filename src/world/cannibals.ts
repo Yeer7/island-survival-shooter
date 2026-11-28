@@ -60,8 +60,62 @@ const ROLE: Record<Role, RoleCfg> = {
   skeleton: { asset: 'enemySpider', height: 1.0, hp: 110, walk: 1.8, run: 4.6, damage: 14, reach: 2.3, radius: 0.85, windup: 0.45, attackTime: 1.0, aggro: 15, leash: 28, name: 'Aranha Gigante', clips: SPIDER_CLIPS },
   skelGuard: { asset: 'enemySkeleton', height: 1.95, hp: 130, walk: 1.3, run: 4.0, damage: 16, reach: 2.0, radius: 0.42, windup: 0.55, attackTime: 1.1, aggro: 16, leash: 26, name: 'Esqueleto Guarda', clips: SKELETON_CLIPS },
   deepLord: { asset: 'enemyDeepLord', height: 3.3, hp: 340, walk: 1.4, run: 3.8, damage: 28, reach: 3.0, radius: 0.9, windup: 0.75, attackTime: 1.4, aggro: 18, leash: 26, name: 'Senhor das Profundezas', clips: GIANT_CLIPS },
-  alpha: { asset: 'alphaWolf', height: 2.0, hp: 650, walk: 1.8, run: 6.5, damage: 34, reach: 3.0, radius: 0.9, windup: 0.6, attackTime: 1.2, aggro: 26, leash: 45, name: 'Fera Alfa' },
+  alpha: { asset: 'alphaWolf', height: 3.1, hp: 950, walk: 2.4, run: 7.6, damage: 32, reach: 3.9, radius: 1.35, windup: 0.55, attackTime: 1.45, aggro: 28, leash: 55, name: 'Fera Alfa' },
 };
+/**
+ * The Alpha Wolf as a boss: fair to kite. The player walks at 6 m/s and sprints at 10:
+ * backing off at a walk is not enough, a sprint always opens real distance. Bites and
+ * pounces are telegraphed, their direction locks before they fire (no homing), and each
+ * leaves a clear window to punish.
+ */
+const ALPHA = {
+  /** Run speed in phase 2 (Alpha Fury, at half health). */
+  runRage: 8.2,
+  /** Bite: the heading locks this long before the blow, then a short lunge. */
+  lockBefore: 0.18,
+  lungeSpeed: 7.5,
+  lungeFrom: 0.15,
+  lungeTime: 0.25,
+  /** Pounce: crouch (direction locks at `pounceLock`), fly straight, land, recover. */
+  pounceTell: 0.65,
+  pounceLock: 0.45,
+  pounceAir: 0.5,
+  /** Leap speed: enough to land where the player stood at the lock (~15 m/s at 10 m), clamped. */
+  pounceSpeedMin: 10,
+  pounceSpeedMax: 22,
+  pounceRecover: 1.2,
+  pounceRadius: 3.2,
+  pounceDamage: 34,
+  pounceCd: 8.5,
+  pounceCdRage: 6,
+  pounceMin: 8,
+  pounceMax: 18,
+  /** Stunned on the stakes of a spike trap. */
+  stagger: 1.5,
+  /** It stops short of the player (its head is far ahead of its centre). */
+  pullUp: 3.2,
+  roarTime: 1.4,
+};
+
+/** The Alpha Wolf's boss state: phase, roars, pounce and stagger. */
+export interface AlphaBrain {
+  /** Phase 2 (Alpha Fury): at or under half health. */
+  enraged: boolean;
+  roared: boolean;
+  rageRoared: boolean;
+  /** Seconds left of a roar (it stands its ground). */
+  roarAnim: number;
+  pounce: 'none' | 'crouch' | 'air' | 'recover';
+  pounceT: number;
+  pounceCd: number;
+  /** Locked heading of the bite or the pounce. */
+  lock: number;
+  /** The pounce's leap speed, fixed when its direction locks. */
+  leap: number;
+  /** Seconds left stunned. */
+  stagger: number;
+}
+
 /** Enemy names follow the current language (the Portuguese ones stay in the table). */
 const NAME_EN: Record<string, string> = {
   scout: 'Scout',
@@ -127,6 +181,8 @@ export interface Cannibal {
   cave: boolean;
   /** The Alpha Wolf's procedural rig (no clips). */
   wolf: AlphaWolf | null;
+  /** The Alpha Wolf's boss state. */
+  alpha: AlphaBrain | null;
 }
 
 let maskTex: THREE.CanvasTexture | null = null;
@@ -417,6 +473,10 @@ export interface TribeEvents {
   onAlert(c: Cannibal): void;
   /** Damage from burning, after a tick. */
   onBurn(c: Cannibal, killed: boolean): void;
+  /** The Alpha Wolf crouches to pounce (the warning). */
+  onPounceTell?(c: Cannibal): void;
+  /** The Alpha Wolf lands a pounce; `hit` when the player was inside the impact. */
+  onPounceLand?(c: Cannibal, at: THREE.Vector3, hit: boolean): void;
 }
 
 export interface Lairs {
@@ -625,6 +685,7 @@ export class Tribe {
       fallAng: -1,
       cave,
       wolf,
+      alpha: wolf ? { enraged: false, roared: false, rageRoared: false, roarAnim: 0, pounce: 'none', pounceT: 0, pounceCd: 3, lock: 0, leap: 0, stagger: 0 } : null,
     };
     if (role === 'boss' || role === 'guardian' || role === 'alpha' || role === 'deepLord') {
       const cv = document.createElement('canvas');
@@ -717,9 +778,9 @@ export class Tribe {
       // length (head and mane, chest, hindquarters).
       const spheres: [number, number, number][] = c.wolf
         ? [
-            [0.55, h * 0.62, 0.42],
-            [0.18, h * 0.5, 0.6],
-            [-0.3, h * 0.48, 0.55],
+            [0.55, h * 0.62, h * 0.21],
+            [0.18, h * 0.5, h * 0.3],
+            [-0.3, h * 0.48, h * 0.275],
           ]
         : [
             [0, h * 0.3, c.cfg.radius * 0.8],
@@ -799,6 +860,22 @@ export class Tribe {
     }
   }
 
+  /**
+   * A spike trap bit enemy `i`. The Alpha Wolf, if it hit the stakes in a pounce or at a
+   * run, is stunned for a moment: the reward for pulling it onto a trap.
+   */
+  trapHit(i: number): void {
+    const c = this.list[i];
+    const A = c?.alpha;
+    if (!A || c.state === 'dead') return;
+    if (A.pounce === 'air' || c.speed > c.cfg.walk * 1.6) {
+      A.stagger = ALPHA.stagger;
+      A.pounce = 'none';
+      if (c.state === 'attack') c.state = 'move';
+      c.speed = 0;
+    }
+  }
+
   /** Set it alight: burns for `seconds`, 8 damage per second, small flames on the body. */
   ignite(i: number, seconds: number): void {
     const c = this.list[i];
@@ -869,6 +946,16 @@ export class Tribe {
     c.avoidOff = c.circleDir * 2.2;
     c.avoidT = 0.5;
     return want + c.avoidOff;
+  }
+
+  /** The Alpha Wolf's bite lands only on a player in front of its locked heading. */
+  private inBite(c: Cannibal, player: THREE.Vector3): boolean {
+    const dx = player.x - c.pos.x;
+    const dz = player.z - c.pos.z;
+    const h = c.alpha ? c.alpha.lock : c.heading;
+    const fwd = dx * Math.sin(h) + dz * Math.cos(h);
+    const side = dx * Math.cos(h) - dz * Math.sin(h);
+    return fwd > 0 && fwd <= c.cfg.reach + 0.6 && Math.abs(side) <= c.cfg.radius + 0.1;
   }
 
   private zoneAt(x: number, z: number, zones: SafeZone[]): SafeZone | null {
@@ -1010,7 +1097,7 @@ export class Tribe {
             const aggro = c.provoked || fromHome < cfg.aggro;
             const leash = Math.hypot(c.pos.x - c.home.x, c.pos.z - c.home.z);
             if (aggro && leash < cfg.leash) {
-              if (c.roarT <= 0 && (c.role === 'boss' || c.role === 'guardian' || c.role === 'alpha' || c.role === 'deepLord')) {
+              if (c.roarT <= 0 && (c.role === 'boss' || c.role === 'guardian' || c.role === 'deepLord')) {
                 c.roarT = 9;
                 this.events.onRoar(c);
               }
@@ -1027,11 +1114,42 @@ export class Tribe {
         }
       }
       c.roarT -= dt;
-      // The wolf stops to roar (chest up, jaws wide) before it charges: the telegraph.
-      if (c.wolf && c.roarT > 7.6 && c.state !== 'attack') {
-        targetSpeed = 0;
-        targetHeading = toPlayer;
-        wantAttack = false;
+      const A = c.alpha;
+      if (A) {
+        // The Alpha Wolf: roars once on engaging and once entering phase 2, runs faster
+        // when enraged, staggers on traps, and pounces at a kiting player.
+        A.pounceCd -= dt;
+        const engaged = !away && ctx.alive && !c.leaving && targetSpeed > 0 && Math.abs(wrapAngle(targetHeading - toPlayer)) < 0.6 && dist < 45;
+        if (!A.enraged && c.hp <= c.maxHp * 0.5) A.enraged = true;
+        if (A.roarAnim <= 0 && A.pounce === 'none' && c.state !== 'attack' && A.stagger <= 0) {
+          if (engaged && !A.roared) {
+            A.roared = true;
+            A.roarAnim = ALPHA.roarTime;
+            this.events.onRoar(c);
+          } else if (A.enraged && !A.rageRoared && !away && dist < 40) {
+            A.rageRoared = true;
+            A.roared = true;
+            A.roarAnim = ALPHA.roarTime;
+            this.events.onRoar(c);
+          }
+        }
+        if (A.roarAnim > 0) {
+          A.roarAnim -= dt;
+          targetSpeed = 0;
+          targetHeading = toPlayer;
+          wantAttack = false;
+        } else if (A.enraged && targetSpeed === cfg.run) targetSpeed = ALPHA.runRage;
+        if (A.stagger > 0) {
+          A.stagger -= dt;
+          targetSpeed = 0;
+          targetHeading = c.heading;
+          wantAttack = false;
+        } else if (A.pounce === 'none' && A.roarAnim <= 0 && c.state !== 'attack' && engaged && A.pounceCd <= 0 && dist >= ALPHA.pounceMin && dist <= ALPHA.pounceMax && !safe) {
+          A.pounce = 'crouch';
+          A.pounceT = 0;
+          A.lock = toPlayer;
+          this.events.onPounceTell?.(c);
+        }
       }
       // First time it turns on the player: a tense sting (scouts only watch, they never hunt).
       const hunting = !c.leaving && ctx.alive && !away && c.role !== 'scout' && targetSpeed > 0 && Math.abs(wrapAngle(targetHeading - toPlayer)) < 0.6 && dist < 45 && (c.role !== 'stalker' || c.provoked);
@@ -1060,7 +1178,43 @@ export class Tribe {
       const lz = c.pos.z + Math.cos(targetHeading) * 2;
       if (!c.cave && this.terrain.height(lx, lz) < this.terrain.waterLevelAt(lx, lz) + 0.2) targetHeading += c.circleDir * 1.3;
       // Walk round tents, trees, rocks and fires instead of running into them.
-      if (targetSpeed > 0.1 && c.state !== 'attack') targetHeading = this.steer(c, targetHeading, dist, dt);
+      if (targetSpeed > 0.1 && c.state !== 'attack' && !(A && A.pounce !== 'none')) targetHeading = this.steer(c, targetHeading, dist, dt);
+
+      // The pounce: a low crouch watching the player (the direction locks at 0.45 s), a
+      // straight leap with no homing, an area impact, then a winded recovery that barely turns.
+      if (A && A.pounce !== 'none') {
+        A.pounceT += dt;
+        wantAttack = false;
+        if (A.pounce === 'crouch') {
+          targetSpeed = 0;
+          if (A.pounceT < ALPHA.pounceLock) {
+            A.lock = toPlayer;
+            A.leap = clamp((dist - cfg.height * 0.5) / ALPHA.pounceAir, ALPHA.pounceSpeedMin, ALPHA.pounceSpeedMax);
+          }
+          targetHeading = A.lock;
+          if (A.pounceT >= ALPHA.pounceTell) {
+            A.pounce = 'air';
+            A.pounceT = 0;
+          }
+        } else if (A.pounce === 'air') {
+          targetHeading = A.lock;
+          targetSpeed = A.leap;
+          if (A.pounceT >= ALPHA.pounceAir) {
+            A.pounce = 'recover';
+            A.pounceT = 0;
+            A.pounceCd = A.enraged ? ALPHA.pounceCdRage : ALPHA.pounceCd;
+            const land = this.tmp.set(c.pos.x + Math.sin(c.heading) * cfg.height * 0.5, c.pos.y, c.pos.z + Math.cos(c.heading) * cfg.height * 0.5);
+            const hit = !safe && ctx.alive && !away && Math.hypot(player.x - land.x, player.z - land.z) <= ALPHA.pounceRadius;
+            if (hit) this.events.onHitPlayer(ALPHA.pounceDamage, c);
+            this.events.onPounceLand?.(c, land, hit);
+            c.speed = 0;
+          }
+        } else {
+          targetSpeed = 0;
+          targetHeading = A.lock;
+          if (A.pounceT >= ALPHA.pounceRecover) A.pounce = 'none';
+        }
+      }
 
       // Attack: the clip's wind-up is the telegraph; the blow lands at `windup`.
       c.attackCd -= dt;
@@ -1068,7 +1222,12 @@ export class Tribe {
         c.attackT += dt;
         targetSpeed = 0;
         targetHeading = toPlayer;
-        if (c.attackT >= cfg.windup && c.attackT - dt < cfg.windup && dist <= cfg.reach + 0.5 && !safe && ctx.alive) this.events.onHitPlayer(cfg.damage, c);
+        if (A) {
+          // Bait and punish: it tracks the player until just before the bite, then commits.
+          if (c.attackT < cfg.windup - ALPHA.lockBefore) A.lock = toPlayer;
+          targetHeading = A.lock;
+        }
+        if (c.attackT >= cfg.windup && c.attackT - dt < cfg.windup && !safe && ctx.alive && (A ? this.inBite(c, player) : dist <= cfg.reach + 0.5)) this.events.onHitPlayer(cfg.damage, c);
         if (c.attackT >= cfg.attackTime) {
           c.state = 'move';
           c.attackCd = c.role === 'boss' || c.role === 'guardian' || c.role === 'alpha' || c.role === 'deepLord' ? 1.2 : 1.0;
@@ -1087,8 +1246,19 @@ export class Tribe {
       }
 
       c.speed += (targetSpeed - c.speed) * Math.min(1, dt * 4);
+      let turn = 3.2;
+      if (A) {
+        const lunge = c.state === 'attack' && c.attackT >= cfg.windup - ALPHA.lungeFrom && c.attackT < cfg.windup - ALPHA.lungeFrom + ALPHA.lungeTime;
+        const locked = (c.state === 'attack' && c.attackT >= cfg.windup - ALPHA.lockBefore) || (A.pounce === 'crouch' && A.pounceT >= ALPHA.pounceLock) || A.pounce === 'air';
+        if (A.pounce === 'air') c.speed = A.leap;
+        else if (lunge) c.speed = ALPHA.lungeSpeed;
+        else if (c.state === 'attack' || A.pounce !== 'none' || A.stagger > 0 || A.roarAnim > 0) c.speed = Math.max(0, c.speed - 30 * dt);
+        // Committed: no turning at all. Winded or stunned: only a slow turn.
+        turn = locked ? 0 : A.pounce === 'recover' || A.stagger > 0 || (c.state === 'attack' && c.attackT > cfg.windup) ? 0.5 : A.enraged ? 3.6 : 3.2;
+        if (locked) c.heading = A.lock;
+      }
       const diff = wrapAngle(targetHeading - c.heading);
-      c.heading = wrapAngle(c.heading + clamp(diff, -3.2 * dt, 3.2 * dt));
+      c.heading = wrapAngle(c.heading + clamp(diff, -turn * dt, turn * dt));
       c.pos.x += Math.sin(c.heading) * c.speed * dt;
       c.pos.z += Math.cos(c.heading) * c.speed * dt;
       if (c.cave) {
@@ -1124,13 +1294,13 @@ export class Tribe {
       // running its chest through the player.
       const wx = c.pos.x - player.x;
       const wz = c.pos.z - player.z;
-      if (c.wolf && !away && Math.hypot(wx, wz) < 2.4) {
+      if (c.wolf && !away && Math.hypot(wx, wz) < ALPHA.pullUp) {
         const ox = wx;
         const oz = wz;
         const d = Math.max(1e-4, Math.hypot(ox, oz));
-        c.pos.x = player.x + (ox / d) * 2.4;
-        c.pos.z = player.z + (oz / d) * 2.4;
-        c.speed = Math.min(c.speed, 1);
+        c.pos.x = player.x + (ox / d) * ALPHA.pullUp;
+        c.pos.z = player.z + (oz / d) * ALPHA.pullUp;
+        if (A?.pounce !== 'air') c.speed = Math.min(c.speed, 1);
       }
       c.pos.y = c.cave ? 0 : this.terrain.height(c.pos.x, c.pos.z);
       // Pinned: it moved far less than its speed says it should have.
@@ -1152,11 +1322,24 @@ export class Tribe {
       c.root.visible = visible;
       if (visible && dist < 100) {
         if (c.wolf) {
-          const mode = c.state === 'attack' ? 'attack' : c.roarT > 7.6 ? 'roar' : c.clip === 'run' ? 'run' : c.clip === 'walk' ? 'walk' : 'idle';
-          c.wolf.updateAnim(dt, { mode, speed: c.speed, attack: c.attackT / cfg.attackTime, bite: cfg.windup / cfg.attackTime, look: dist < 30 ? wrapAngle(toPlayer - c.heading) : 0 });
+          const P = c.alpha;
+          const mode = P && P.stagger > 0 ? 'stagger' : P && P.pounce !== 'none' ? 'pounce' : c.state === 'attack' ? 'attack' : P && P.roarAnim > 0 ? 'roar' : c.clip === 'run' ? 'run' : c.clip === 'walk' ? 'walk' : 'idle';
+          const phase = P && P.pounce !== 'none' ? P.pounce : undefined;
+          const phaseT = !P ? 0 : P.pounce === 'crouch' ? P.pounceT / ALPHA.pounceTell : P.pounce === 'air' ? P.pounceT / ALPHA.pounceAir : P.pounce === 'recover' ? P.pounceT / ALPHA.pounceRecover : 1 - P.stagger / ALPHA.stagger;
+          const locked = mode === 'stagger' || mode === 'pounce' || (mode === 'attack' && c.attackT >= cfg.windup - ALPHA.lockBefore);
+          c.wolf.updateAnim(dt, {
+            mode,
+            speed: c.speed,
+            attack: c.attackT / cfg.attackTime,
+            bite: cfg.windup / cfg.attackTime,
+            look: dist < 30 && !locked ? wrapAngle(toPlayer - c.heading) : 0,
+            enraged: P?.enraged ?? false,
+            phase,
+            phaseT,
+          });
         } else c.mixer.update(dt);
       }
-      if (c.wolf) for (const f of c.wolf.fx) f.points.visible = visible;
+      if (c.wolf) for (const f of c.wolf.fx) f.points.visible = visible && (!f.points.userData.rage || !!c.alpha?.enraged);
       c.root.position.copy(c.pos);
       c.root.rotation.y = c.heading;
 

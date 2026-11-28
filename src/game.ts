@@ -279,7 +279,9 @@ export class Game implements CombatWorld {
         onHitPlayer: (dmg, c) => this.onCannibalHit(dmg, c),
         onDeath: (c) => this.onCannibalDeath(c),
         onSpotted: () => this.onScoutSpotted(),
-        onRoar: (c) => this.sound.roar(c.role === 'alpha' ? 'alpha' : c.role === 'guardian' || c.role === 'deepLord' ? 'guardian' : 'boss'),
+        onRoar: (c) => this.onCannibalRoar(c),
+        onPounceTell: (c) => this.onAlphaPounceTell(c),
+        onPounceLand: (c, at, hit) => this.onAlphaPounceLand(c, at, hit),
         onAlert: (c) => this.onCannibalAlert(c),
         onBurn: (c, killed) => {
           if (killed) this.hud.toast(tr(`🔥 ${c.cfg.name} queimou até cair`, `🔥 ${c.cfg.name} burned down`));
@@ -1372,7 +1374,7 @@ export class Game implements CombatWorld {
         this.player.addTrauma(0.1);
         break;
       case 'enemy':
-        this.hitCannibal(hit.index, spec.animal, p, n);
+        this.hitCannibal(hit.index, spec.animal, p, n, this.inv.selected);
         // The torch sets them alight.
         if (fiery) this.tribe.ignite(hit.index, 3.5);
         this.player.addTrauma(0.14);
@@ -1422,7 +1424,7 @@ export class Game implements CombatWorld {
         this.pickups.addArrow(this.v4.set(tip.x, floor + 0.03, tip.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, Math.PI / 2)));
         break;
       case 'enemy':
-        this.hitCannibal(hit!.index, 55, tip, n);
+        this.hitCannibal(hit!.index, 55, tip, n, 'bow');
         this.sound.arrowHit('flesh');
         this.pickups.addArrow(this.v4.set(tip.x, floor + 0.03, tip.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, Math.PI / 2)));
         break;
@@ -2147,6 +2149,8 @@ export class Game implements CombatWorld {
         if (this.trapCooldown.has(key)) return;
         this.trapCooldown.set(key, 0.9);
         const killed = this.tribe.damage(i, 18);
+        // The Alpha Wolf, caught on the stakes mid-pounce or at a run, is stunned.
+        if (!killed) this.tribe.trapHit(i);
         this.v4.set(c.pos.x, c.pos.y + 0.6, c.pos.z);
         this.debris.burst(this.v4, this.v5.set(0, 1, 0), killed ? 14 : 8, 0x7a1414, { speed: 2.2, size: 0.04, floor: c.pos.y + 0.02, life: 0.8 });
         if (this.player.pos.distanceTo(c.pos) < 30) {
@@ -2158,8 +2162,29 @@ export class Game implements CombatWorld {
     }
   }
 
-  private hitCannibal(i: number, dmg: number, p: THREE.Vector3, n: THREE.Vector3): void {
+  /** Last time the "thick hide" hint was shown (seconds of game clock). */
+  private hideHintAt = -99;
+
+  /**
+   * `weapon` is the tool that struck. The Alpha Wolf's thick hide shrugs off the starting
+   * gear (Emergency Axe, torch): 35 % damage and a hint, at most every ~12 s, to bring
+   * better weapons. The Tactical Axe, bow, spear and spike traps do full damage.
+   */
+  private hitCannibal(i: number, dmg: number, p: THREE.Vector3, n: THREE.Vector3, weapon?: string): void {
     const c = this.tribe.list[i];
+    if (c.role === 'alpha' && (weapon === 'axe' || weapon === 'torch')) {
+      dmg *= 0.35;
+      const now = performance.now() / 1000;
+      if (now - this.hideHintAt > 12) {
+        this.hideHintAt = now;
+        this.hud.toast(
+          tr(
+            'A pele da Fera Alfa mal sente o Machado de Emergência — use Machado Tático, Arco, Lança ou Armadilhas!',
+            "The Alpha Beast's hide shrugs off the Emergency Axe — bring the Tactical Axe, Bow, Spear or Traps!",
+          ),
+        );
+      }
+    }
     const killed = this.tribe.damage(i, dmg);
     this.debris.burst(p, n, killed ? 16 : 9, 0x7a1414, { speed: 2.6, size: 0.04, floor: c.pos.y + 0.02, life: 0.9 });
     this.sound.animalHurt(true);
@@ -2167,6 +2192,47 @@ export class Game implements CombatWorld {
     this.hud.hitMarker(killed ? 'kill' : 'red');
     this.sound.hitConfirm(true, killed);
     if (killed) this.hud.toast(c.role === 'boss' || c.role === 'guardian' || c.role === 'alpha' ? `👑 ${c.cfg.name} ${tr('derrotado!', 'defeated!')}` : tr('💀 Canibal derrotado', '💀 Cannibal defeated'));
+  }
+
+  /** Boss roars. The Alpha Wolf's also shakes the camera within 18 m and shoves the player off within 6 m. */
+  private onCannibalRoar(c: Cannibal): void {
+    this.sound.roar(c.role === 'alpha' ? 'alpha' : c.role === 'guardian' || c.role === 'deepLord' ? 'guardian' : 'boss');
+    if (c.role !== 'alpha') return;
+    const dx = this.player.pos.x - c.pos.x;
+    const dz = this.player.pos.z - c.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    if (d < 18) this.player.addTrauma(0.5 * (1 - d / 18));
+    if (d < 6) {
+      const push = 7 * (1 - d / 6);
+      this.player.vel.x += (dx / d) * push;
+      this.player.vel.z += (dz / d) * push;
+    }
+    if (c.alpha?.enraged) this.hud.toast(tr('🔥 Fúria Alfa! A fera está mais rápida e salta com mais frequência', '🔥 Alpha Fury! The beast is faster and pounces more often'));
+  }
+
+  /** The Alpha Wolf crouches to pounce: the audible warning. */
+  private onAlphaPounceTell(c: Cannibal): void {
+    if (this.player.pos.distanceTo(c.pos) < 40) this.sound.alert();
+  }
+
+  /** The pounce lands: dust and earth, a camera shake within 18 m, extra knockback on a hit. */
+  private onAlphaPounceLand(c: Cannibal, at: THREE.Vector3, hit: boolean): void {
+    const floor = c.cave ? 0 : this.terrain.height(at.x, at.z);
+    const p = this.v4.set(at.x, floor + 0.15, at.z);
+    this.debris.burst(p, this.v5.set(0, 1, 0), 26, 0x8a6a46, { speed: 4.5, size: 0.09, floor, life: 1.2, spread: 1.6 });
+    this.debris.burst(p, this.v5.set(0, 1, 0), 14, 0x5a7a3a, { speed: 3.2, size: 0.06, floor, life: 1.0, flat: true, spread: 1.4 });
+    const d = Math.hypot(this.player.pos.x - at.x, this.player.pos.z - at.z);
+    if (d < 18) {
+      this.player.addTrauma(0.6 * (1 - d / 18));
+      this.sound.impact('rock');
+    }
+    if (hit) {
+      const dx = this.player.pos.x - c.pos.x;
+      const dz = this.player.pos.z - c.pos.z;
+      const dd = Math.hypot(dx, dz) || 1;
+      this.player.vel.x += (dx / dd) * 6;
+      this.player.vel.z += (dz / dd) * 6;
+    }
   }
 
   private onCannibalHit(dmg: number, c: Cannibal): void {

@@ -16,7 +16,7 @@ import { PuffEmitter } from '../fx/particles';
  * pose, so small angles never twist the mesh.
  */
 
-export type WolfMode = 'idle' | 'walk' | 'run' | 'attack' | 'roar' | 'death';
+export type WolfMode = 'idle' | 'walk' | 'run' | 'attack' | 'roar' | 'pounce' | 'stagger' | 'death';
 
 export interface AlphaWolf {
   root: THREE.Group;
@@ -32,20 +32,30 @@ export interface AlphaWolf {
   /**
    * `speed` in m/s picks walk or gallop and the stride rate; `attack` is the attack's
    * progress 0..1 and `bite` the fraction of it where the jaws close; `look` turns the
-   * head toward the player (radians, relative to the body).
+   * head toward the player (radians, relative to the body); `enraged` (phase 2) burns
+   * the eyes and embers brighter. For 'pounce', `phase` is crouch / air / recover and
+   * `phaseT` its progress 0..1; for 'stagger', `phaseT` is the stun's progress.
    */
-  updateAnim(dt: number, p: { mode: WolfMode; speed: number; attack?: number; bite?: number; look?: number }): void;
+  updateAnim(
+    dt: number,
+    p: { mode: WolfMode; speed: number; attack?: number; bite?: number; look?: number; enraged?: boolean; phase?: 'crouch' | 'air' | 'recover'; phaseT?: number },
+  ): void;
 }
 
-/** Height of the model in metres (nose to tail ~3.1 m). */
-export const ALPHA_HEIGHT = 2.0;
+/** Height of the model in metres: ~4.8 m nose to tail, shoulders ~2 m, above the player's eyes. */
+export const ALPHA_HEIGHT = 3.1;
+/**
+ * Scale against the 2 m wolf the eyes and the motions were measured on: every offset
+ * in metres (eye position and size, bob, lunge, the fall) is multiplied by it.
+ */
+const K = ALPHA_HEIGHT / 2.0;
 
 /**
  * Centre of each eye in the model's bind pose (metres; +X is the wolf's left, it faces
  * +Z), measured by ray-casting the painted eyes of the texture, sunk a few mm into the
  * skin so the glow sits in the eye and never floats in front of it.
  */
-const EYE = { x: 0.114, y: 1.505, z: 1.262 };
+const EYE = { x: 0.114 * K, y: 1.505 * K, z: 1.262 * K };
 
 const ss = (e0: number, e1: number, x: number) => {
   const t = THREE.MathUtils.clamp((x - e0) / (e1 - e0), 0, 1);
@@ -121,11 +131,12 @@ export function buildAlphaWolf(lib: AssetLibrary): AlphaWolf {
 
   // Eyes: a faint red glow set into the model's own eyes, riding the head bone.
   const EYE_GLOW = 1.6;
+  const EYE_RAGE = 3.2;
   const eyeMat = new THREE.MeshStandardMaterial({ color: 0x300000, emissive: 0xff1e12, emissiveIntensity: EYE_GLOW, toneMapped: false });
   const eyes = new THREE.Group();
   for (const sx of [-1, 1]) {
     const e = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), eyeMat);
-    e.scale.set(0.03, 0.011, 0.012);
+    e.scale.set(0.03 * K, 0.011 * K, 0.012 * K);
     e.position.set(sx * EYE.x, EYE.y, EYE.z);
     // Turned out to the side of the face, outer corner raised like the painted eye.
     e.rotation.set(0, sx * 0.45, sx * 0.35);
@@ -140,14 +151,19 @@ export function buildAlphaWolf(lib: AssetLibrary): AlphaWolf {
   } else body.add(eyes);
 
   // Embers and dark wisps round the chest (world space).
-  const embers = new PuffEmitter(16, { life: 1.8, rise: 0.55, spread: 0.8, size0: 0.12, size1: 0.03, alpha: 0.85, color: 0xff3a10, color2: 0x7a0a04, additive: true });
-  const smoke = new PuffEmitter(10, { life: 2.4, rise: 0.3, spread: 0.7, size0: 0.3, size1: 0.8, alpha: 0.18, color: 0x161010, color2: 0x0a0606, additive: false });
+  const embers = new PuffEmitter(20, { life: 1.8, rise: 0.55 * K, spread: 0.8 * K, size0: 0.12 * K, size1: 0.03 * K, alpha: 0.85, color: 0xff3a10, color2: 0x7a0a04, additive: true });
+  const smoke = new PuffEmitter(12, { life: 2.4, rise: 0.3 * K, spread: 0.7 * K, size0: 0.3 * K, size1: 0.8 * K, alpha: 0.18, color: 0x161010, color2: 0x0a0606, additive: false });
+  // Phase 2 (Alpha Fury): a denser, hotter shower of embers on top.
+  const rage = new PuffEmitter(26, { life: 1.4, rise: 1.1 * K, spread: 1.1 * K, size0: 0.16 * K, size1: 0.04 * K, alpha: 0.95, color: 0xff5a18, color2: 0xb01006, additive: true });
   embers.wind.set(0.2, 0, -0.1);
   smoke.wind.set(0.3, 0, -0.1);
-  const fx = [embers, smoke];
+  rage.wind.set(0.15, 0, -0.1);
+  // Shown only in phase 2 (the tribe's visibility pass checks this flag).
+  rage.points.userData.rage = true;
+  const fx = [embers, smoke, rage];
 
   // ------------------------------------------------------------ animation
-  const st = { t: 0, gait: 0, moveW: 0, runW: 0, atkW: 0, atk: 1, bite: 0.5, roarT: -1, deadT: -1, look: 0, side: Math.random() < 0.5 ? 1 : -1 };
+  const st = { t: 0, gait: 0, moveW: 0, runW: 0, atkW: 0, atk: 1, bite: 0.5, roarT: -1, deadT: -1, look: 0, rage: 0, side: Math.random() < 0.5 ? 1 : -1 };
   const hip = new THREE.Vector3(0, ALPHA_HEIGHT * 0.52, -ALPHA_HEIGHT * 0.38);
   const chestAt = new THREE.Vector3(0, ALPHA_HEIGHT * 0.5, ALPHA_HEIGHT * 0.32);
   const tmp = new THREE.Vector3();
@@ -271,6 +287,56 @@ export function buildAlphaWolf(lib: AssetLibrary): AlphaWolf {
           legF[1] += 0.3 * crouch * w;
         }
 
+        // Pounce: crouch low and coiled with the head down on the player, an arcing leap
+        // stretched out (nose up at take-off, down for the landing), then winded panting.
+        if (p.mode === 'pounce') {
+          const q = THREE.MathUtils.clamp(p.phaseT ?? 0, 0, 1);
+          if (p.phase === 'crouch') {
+            const e = ss(0, 0.6, q);
+            bodyY -= 0.24 * e;
+            bodyZ -= 0.12 * e;
+            pitch += 0.05 * e;
+            hp += 0.22 * e;
+            sp1 += 0.05 * e + 0.015 * Math.sin(t * 30) * e;
+            legS[0] += 0.22 * e;
+            legS[1] += 0.22 * e;
+            legF[0] += 0.45 * e;
+            legF[1] += 0.45 * e;
+            tailX += 0.25 * e;
+          } else if (p.phase === 'air') {
+            bodyY += 0.75 * 4 * q * (1 - q);
+            pitch += THREE.MathUtils.lerp(-0.14, 0.12, q);
+            hp += THREE.MathUtils.lerp(-0.25, 0.1, q);
+            legS[0] += -0.55 + 0.35 * q;
+            legS[1] += -0.5 + 0.35 * q;
+            legF[0] += 0.15;
+            legF[1] += 0.15;
+            tailX -= 0.4;
+          } else {
+            const e = 1 - ss(0.6, 1, q);
+            bodyY -= (0.14 + 0.03 * Math.sin(t * 9)) * e;
+            pitch += 0.04 * e;
+            hp += 0.32 * e;
+            sp1 += 0.04 * Math.sin(t * 9) * e;
+            legF[0] += 0.25 * e;
+            legF[1] += 0.25 * e;
+            tailX += 0.2 * e;
+          }
+        }
+        // Stagger: dazed on the stakes, head hanging, panting and swaying.
+        if (p.mode === 'stagger') {
+          const e = ss(0, 0.15, p.phaseT ?? 0) * (1 - ss(0.85, 1, p.phaseT ?? 0));
+          bodyY -= 0.14 * e;
+          roll += 0.06 * Math.sin(t * 5) * e;
+          yawB += 0.05 * Math.sin(t * 3.1) * e;
+          hp += 0.45 * e;
+          hr += 0.12 * Math.sin(t * 4) * e;
+          sp1 += 0.04 * Math.sin(t * 10) * e;
+          legF[0] += 0.35 * e;
+          legF[1] += 0.2 * e;
+          tailX += 0.35 * e;
+        }
+
         // Roar: chest raised, head thrown up, a shudder through the body.
         st.roarT = p.mode === 'roar' ? (st.roarT < 0 ? 0 : st.roarT + dt) : -1;
         if (st.roarT >= 0) {
@@ -296,7 +362,7 @@ export function buildAlphaWolf(lib: AssetLibrary): AlphaWolf {
       const cp = Math.cos(pitch);
       const sn = Math.sin(pitch);
       body.rotation.set(pitch, yawB, roll);
-      body.position.set(0, hip.y - (hip.y * cp - hip.z * sn) + bodyY, hip.z - (hip.y * sn + hip.z * cp) + bodyZ);
+      body.position.set(0, hip.y - (hip.y * cp - hip.z * sn) + bodyY * K, hip.z - (hip.y * sn + hip.z * cp) + bodyZ * K);
       spine0?.set(sp0);
       spine1?.set(sp1, hy * 0.35);
       head1?.set(hp * 0.6, hy * 0.4, hr);
@@ -310,13 +376,14 @@ export function buildAlphaWolf(lib: AssetLibrary): AlphaWolf {
       }
       // Death: roll onto the side, lifted so the flank rests on the ground.
       root.rotation.z = st.side * 1.4 * fall;
-      root.position.y = 0.42 * fall;
-      eyeMat.emissiveIntensity = EYE_GLOW * glow;
+      root.position.y = 0.42 * K * fall;
+      st.rage += ((p.enraged ? 1 : 0) - st.rage) * k(2);
+      eyeMat.emissiveIntensity = THREE.MathUtils.lerp(EYE_GLOW, EYE_RAGE, st.rage) * glow;
 
       root.localToWorld(tmp.copy(chestAt));
       for (const f of fx) {
         f.origin.copy(tmp);
-        f.points.visible = glow > 0.5 && f.points.visible;
+        f.points.visible = glow > 0.5 && f.points.visible && (f !== rage || st.rage > 0.3);
         f.update(dt);
       }
     },

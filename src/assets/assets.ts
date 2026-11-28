@@ -44,6 +44,7 @@ export const ASSET_FILES = {
   deer: 'assets/animals/deer.glb',
   enemyHuman: 'assets/enemies/tribal_human.glb',
   enemySkeleton: 'assets/enemies/cave_skeleton.glb',
+  enemyWolf: 'assets/enemies/alpha_wolf.glb',
   enemySpider: 'assets/enemies/cave_spider.glb',
   enemyDeepLord: 'assets/enemies/deep_lord.glb',
   stag: 'assets/animals/stag.glb',
@@ -209,7 +210,11 @@ export class AssetLibrary {
    */
   instance(name: AssetName, fit?: { by: 'height' | 'max' | 'footprint'; value: number }): THREE.Group {
     const src = this.raw(name);
-    const clone = (src.animations.length ? SkeletonUtils.clone(src.scene) : src.scene.clone(true)) as THREE.Group;
+    // Anything with a skeleton needs SkeletonUtils, clips or not (a plain clone would
+    // leave the copy's SkinnedMesh bound to the source's bones).
+    let skinned = src.animations.length > 0;
+    if (!skinned) src.scene.traverse((o) => (skinned ||= (o as THREE.SkinnedMesh).isSkinnedMesh === true));
+    const clone = (skinned ? SkeletonUtils.clone(src.scene) : src.scene.clone(true)) as THREE.Group;
     return normalize(clone, fit);
   }
 

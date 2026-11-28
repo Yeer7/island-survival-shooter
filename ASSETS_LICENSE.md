@@ -63,6 +63,7 @@ Run `npm run lint:assets` to check every `.glb`/`.gltf`/`.fbx` and texture (pars
 | `enemies/cave_skeleton.glb` | Skeleton (Idle/Running/Attack/Death) — Cave Guardian, scaled to 3.6 m, tinted, glowing eyes added in code | Quaternius | https://poly.pizza/m/wODZYCgX5Z | CC0 1.0 | None |
 | `enemies/cave_spider.glb` | Spider (Idle/Walk/Attack/Death) — giant cave spiders in the first chamber, darkened and with glowing eyes in code | Quaternius | https://poly.pizza/m/yRYJiAJyiM | CC0 1.0 | Embedded textures capped at 512 px (`scripts/repack_glb.py`) |
 | `enemies/deep_lord.glb` | Giant (Idle/Walk/Run/Attack/Death) — the Lord of the Depths: stone-grey skin, purple crystal pauldrons and a crystal-studded stone maul added in code | Quaternius | https://poly.pizza/m/BldaiPtyJa | CC0 1.0 | Embedded textures capped at 512 px (`scripts/repack_glb.py`) |
+| `enemies/alpha_wolf.glb` | Black wolf (rigged with a 21-bone skeleton, no clips) — the Alpha Wolf / Alpha Beast boss at the east altar; animated procedurally in code (`src/world/alphaWolf.ts`), red eye glow and ember/smoke aura added in code | Project author — generated with Tripo AI (source file `black wolf 3d model.glb`) | Made for this project | Author's own work, free to use in this project | Texture 4096 → 1024 px; indices UINT32 → UINT16, JOINTS_0 UINT16 → UINT8, WEIGHTS_0 FLOAT → UINT8 normalised (lossless repack, `scripts/repack_glb.py --compact`); unused FB_ngon_encoding / KHR_materials_volume extensions dropped; mesh not decimated |
 | `animals/deer.glb` | Deer (animated) | Quaternius | https://poly.pizza/m/T6Cs7tmMHJ | CC0 1.0 | None |
 | `animals/stag.glb` | Stag (animated) | Quaternius | https://poly.pizza/m/tQdzbZ1Cmw | CC0 1.0 | None |
 | `tools/bow.glb` | Wooden Bow | Quaternius | https://poly.pizza/m/QnpqjLSKFU | CC0 1.0 | None |
@@ -98,7 +99,7 @@ The recordings were picked by ear by the project owner from Freesound, all CC0 1
 
 ## Made in code (no third-party source)
 
-- **Alpha Wolf (the Alpha Beast boss)**: built in code (`src/world/alphaWolf.ts`): sculpted body and fur tufts, procedural fur texture, articulated jaw, ears, red eyes and marks, ember/smoke particles and a procedural rig (idle, walk, gallop, attack, roar, death). Replaces the former CC0 Quaternius Wolf GLB (`enemies/alpha_wolf.glb`, removed).
+- **Alpha Wolf rig and effects**: the boss model is the project author's Tripo AI wolf (`enemies/alpha_wolf.glb`, listed above); its procedural animation (idle, walk, gallop, attack, roar, death on the skeleton's spine, neck, head, tail and front-leg bones), red eye glow and ember/smoke aura are made in code (`src/world/alphaWolf.ts`).
 - **Meat (raw/cooked), rolled hide and the Tribal Totem drops**: built in code with procedural marbling, grill-mark, leather and spiral textures (`src/weapons/models.ts`).
 - **Cannibal props** (carved mask texture, clubs, spear, skirt, chief headdress) are made in code and attached to the CC0 rig's bones (`src/world/cannibals.ts`).
 - **Sea turtles, washed-up barrels/crates, shells**: built in code (`src/world/animals.ts`, `src/world/beach.ts`).

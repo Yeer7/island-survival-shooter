@@ -60,7 +60,7 @@ const ROLE: Record<Role, RoleCfg> = {
   skeleton: { asset: 'enemySpider', height: 1.0, hp: 110, walk: 1.8, run: 4.6, damage: 14, reach: 2.3, radius: 0.85, windup: 0.45, attackTime: 1.0, aggro: 15, leash: 28, name: 'Aranha Gigante', clips: SPIDER_CLIPS },
   skelGuard: { asset: 'enemySkeleton', height: 1.95, hp: 130, walk: 1.3, run: 4.0, damage: 16, reach: 2.0, radius: 0.42, windup: 0.55, attackTime: 1.1, aggro: 16, leash: 26, name: 'Esqueleto Guarda', clips: SKELETON_CLIPS },
   deepLord: { asset: 'enemyDeepLord', height: 3.3, hp: 340, walk: 1.4, run: 3.8, damage: 28, reach: 3.0, radius: 0.9, windup: 0.75, attackTime: 1.4, aggro: 18, leash: 26, name: 'Senhor das Profundezas', clips: GIANT_CLIPS },
-  alpha: { asset: 'alphaWolf', height: 2.3, hp: 650, walk: 1.8, run: 6.5, damage: 34, reach: 3.0, radius: 0.9, windup: 0.6, attackTime: 1.2, aggro: 26, leash: 45, name: 'Fera Alfa' },
+  alpha: { asset: 'alphaWolf', height: 2.0, hp: 650, walk: 1.8, run: 6.5, damage: 34, reach: 3.0, radius: 0.9, windup: 0.6, attackTime: 1.2, aggro: 26, leash: 45, name: 'Fera Alfa' },
 };
 /** Enemy names follow the current language (the Portuguese ones stay in the table). */
 const NAME_EN: Record<string, string> = {
@@ -474,7 +474,7 @@ export class Tribe {
   private spawn(role: Role, at: THREE.Vector3, night: boolean, cave = false): Cannibal {
     const cfg = ROLE[role];
     const root = new THREE.Group();
-    const wolf = cfg.asset === 'alphaWolf' ? buildAlphaWolf() : null;
+    const wolf = cfg.asset === 'alphaWolf' ? buildAlphaWolf(this.lib) : null;
     const asset = cfg.asset === 'alphaWolf' ? null : cfg.asset;
     const model = wolf ? wolf.root : this.lib.instance(asset!, { by: 'height', value: cfg.height });
     root.add(model);
@@ -717,9 +717,9 @@ export class Tribe {
       // length (head and mane, chest, hindquarters).
       const spheres: [number, number, number][] = c.wolf
         ? [
-            [0.62, h * 0.82, 0.5],
-            [0.2, h * 0.62, 0.78],
-            [-0.35, h * 0.6, 0.6],
+            [0.55, h * 0.62, 0.42],
+            [0.18, h * 0.5, 0.6],
+            [-0.3, h * 0.48, 0.55],
           ]
         : [
             [0, h * 0.3, c.cfg.radius * 0.8],
@@ -1124,12 +1124,12 @@ export class Tribe {
       // running its chest through the player.
       const wx = c.pos.x - player.x;
       const wz = c.pos.z - player.z;
-      if (c.wolf && !away && Math.hypot(wx, wz) < 2.7) {
+      if (c.wolf && !away && Math.hypot(wx, wz) < 2.4) {
         const ox = wx;
         const oz = wz;
         const d = Math.max(1e-4, Math.hypot(ox, oz));
-        c.pos.x = player.x + (ox / d) * 2.7;
-        c.pos.z = player.z + (oz / d) * 2.7;
+        c.pos.x = player.x + (ox / d) * 2.4;
+        c.pos.z = player.z + (oz / d) * 2.4;
         c.speed = Math.min(c.speed, 1);
       }
       c.pos.y = c.cave ? 0 : this.terrain.height(c.pos.x, c.pos.z);

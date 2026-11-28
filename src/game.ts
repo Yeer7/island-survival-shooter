@@ -555,6 +555,7 @@ export class Game implements CombatWorld {
     windUniform.value = this.time;
     this.grass.update(this.player.pos.x, this.player.pos.z);
     this.forest.update(dt);
+    this.props.update(dt);
     this.debris.update(dt, this.camera.position);
     this.arrows.update(dt);
     this.sparks.update(dt);
@@ -1506,21 +1507,36 @@ export class Game implements CombatWorld {
     if (!cuts) {
       this.debris.burst(p, n, 5, 0x4f6b32, { speed: 1.2, size: 0.03, life: 1.6, gravity: 3, flat: true, floor });
       this.sound.hitSoft();
+      this.props.shakeBush(i, this.player.pos);
       return;
     }
-    this.props.breakBush(i);
-    this.debris.burst(mid, this.v5.set(0, 1, 0), 18, 0x56733a, { speed: 1.8, size: 0.035, life: 2.2, gravity: 2.6, flat: true, floor, spread: 1.1 });
-    this.debris.burst(mid, this.v5.set(0, 1, 0), 9, 0x5a4030, { speed: 2.4, size: 0.028, life: 1.1, floor });
+    // The cut: wood and twig chips fly from the blade, a dry crack, then it topples away
+    // from the player; leaves and sticks come off where it hits the ground.
+    this.debris.burst(p, n, 9, 0x5a4030, { speed: 2.4, size: 0.028, life: 1.1, floor });
+    this.debris.burst(p, n, 5, 0xc9a070, { speed: 2, size: 0.022, life: 0.9, floor });
+    this.debris.burst(mid, this.v5.set(0, 1, 0), 5, 0x56733a, { speed: 1, size: 0.03, life: 1.6, gravity: 2.6, flat: true, floor });
     this.sound.effigyHit();
     this.vm.onImpact(false);
     const sticks = BUSH_STICKS[b.variant] ?? 2;
-    for (let k = 0; k < sticks; k++) {
-      const a = Math.random() * Math.PI * 2;
-      const x = b.x + Math.cos(a) * 0.3;
-      const z = b.z + Math.sin(a) * 0.3;
-      this.pickups.add('stick', this.v1.set(x, this.terrain.height(x, z), z), 1);
-    }
-    this.hud.toast(tr(`🌿 Arbusto cortado: +${sticks} gravetos no chão`, `🌿 Bush cut: ${sticks} sticks on the ground`));
+    const bx = b.x;
+    const bz = b.z;
+    const tall = b.variant === 2;
+    this.props.breakBush(i, this.player.pos, (landX, landZ, dirX, dirZ) => {
+      const ground = this.terrain.height(landX, landZ);
+      const at = new THREE.Vector3(landX, ground + 0.25, landZ);
+      this.debris.burst(at, new THREE.Vector3(dirX * 0.3, 1, dirZ * 0.3), tall ? 22 : 16, 0x56733a, { speed: 1.8, size: 0.035, life: 2.2, gravity: 2.6, flat: true, floor: ground + 0.03, spread: tall ? 1.4 : 1.1 });
+      this.debris.burst(at, new THREE.Vector3(0, 1, 0), 6, 0x4a5f2c, { speed: 1.2, size: 0.03, life: 1.6, gravity: 3, flat: true, floor: ground + 0.03 });
+      if (this.player.pos.distanceTo(at) < 30) this.sound.hitSoft();
+      // The sticks lie along the line it fell on, from the base to the crown.
+      for (let k = 0; k < sticks; k++) {
+        const f = (k + 0.5) / sticks;
+        const side = (Math.random() - 0.5) * 0.35;
+        const x = bx + (landX - bx) * f - dirZ * side;
+        const z = bz + (landZ - bz) * f + dirX * side;
+        this.pickups.add('stick', this.v1.set(x, this.terrain.height(x, z), z), 1);
+      }
+      this.hud.toast(tr(`🌿 Arbusto cortado: +${sticks} gravetos no chão`, `🌿 Bush cut: ${sticks} sticks on the ground`));
+    });
   }
 
   /** A blow shakes a few needles or leaf bits loose from the crown; they flutter down. */

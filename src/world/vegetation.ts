@@ -1040,7 +1040,17 @@ export class Props {
   readonly smallRocks: { x: number; y: number; z: number; active: boolean }[] = [];
   readonly smallSticks: { x: number; y: number; z: number; active: boolean }[] = [];
   /** Every shrub: where it stands, its size, which instanced set and slot draws it. */
-  readonly bushes: { x: number; y: number; z: number; scale: number; variant: number; slot: number; active: boolean }[] = [];
+  readonly bushes: { x: number; y: number; z: number; scale: number; rotY: number; variant: number; slot: number; active: boolean }[] = [];
+  /** Shrubs being cut down (toppling, then sinking away) and shrubs swaying from a blow. */
+  private falling: { i: number; t: number; dx: number; dz: number; landed: boolean; onLand?: (landX: number, landZ: number, dirX: number, dirZ: number) => void }[] = [];
+  private shaking: { i: number; t: number; dx: number; dz: number }[] = [];
+  private animQ = new THREE.Quaternion();
+  private animYaw = new THREE.Quaternion();
+  private animM = new THREE.Matrix4();
+  private animP = new THREE.Vector3();
+  private animS = new THREE.Vector3();
+  private static readonly UP = new THREE.Vector3(0, 1, 0);
+  private animAxis = new THREE.Vector3();
   readonly bushSets: InstancedSet[];
   private pebbles: InstancedSet;
   private stickMesh: THREE.InstancedMesh;
@@ -1183,13 +1193,14 @@ export class Props {
       if (set.count >= BUSHES_PER_VARIANT) continue;
       const s = variant === 2 ? 0.9 + rand() * 0.25 : 0.95 + rand() * 0.6;
       d.position.set(x, h - 0.05, z);
-      d.rotation.set(0, rand() * 6, 0);
+      const rotY = rand() * 6;
+      d.rotation.set(0, rotY, 0);
       d.scale.setScalar(s);
       d.updateMatrix();
       // Shrubs only vary in brightness (their leaves carry the colour).
       color.setScalar(0.85 + rand() * 0.3);
       const slot = set.push(d.matrix, color);
-      this.bushes.push({ x, y: h - 0.05, z, scale: s, variant, slot, active: true });
+      this.bushes.push({ x, y: h - 0.05, z, scale: s, rotY, variant, slot, active: true });
     }
     for (const b2 of bushSets) b2.finish(this.group);
 
@@ -1366,12 +1377,122 @@ export class Props {
     return idx >= 0 ? { t: best, index: idx } : null;
   }
 
-  /** Cut a shrub down: its instance disappears. */
-  breakBush(i: number): void {
+  /** Unit direction on the ground away from `from`, turned by up to ±0.25 rad at random. */
+  private awayFrom(b: { x: number; z: number }, from: THREE.Vector3, jitter: number): [number, number] {
+    let dx = b.x - from.x;
+    let dz = b.z - from.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-4) {
+      dx = 1;
+      dz = 0;
+    } else {
+      dx /= d;
+      dz /= d;
+    }
+    const a = (Math.random() * 2 - 1) * jitter;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    return [dx * c - dz * sn, dx * sn + dz * c];
+  }
+
+  /**
+   * Writes shrub `i`'s slot: its own yaw, tipped by `angle` about the horizontal axis
+   * across the direction (dx, dz) so its top falls that way, the base anchored at its
+   * root and slid `slide` m along the fall, scaled by `shrink` and squashed in Y by `squash`,
+   * sunk `sink` m into the ground.
+   */
+  private poseBush(i: number, angle: number, dx: number, dz: number, slide = 0, shrink = 1, squash = 1, sink = 0): void {
+    const b = this.bushes[i];
+    this.animYaw.setFromAxisAngle(Props.UP, b.rotY);
+    this.animQ.setFromAxisAngle(this.animAxis.set(dz, 0, -dx), angle).multiply(this.animYaw);
+    this.animP.set(b.x + dx * slide, b.y - sink, b.z + dz * slide);
+    const s = b.scale * shrink;
+    this.animS.set(s, s * squash, s);
+    this.bushSets[b.variant].set(b.slot, this.animM.compose(this.animP, this.animQ, this.animS));
+  }
+
+  /**
+   * Cut a shrub down. It stops taking hits at once, then falls away from `fromPos`: the
+   * tall sapling (variant 2) topples about its base like a felled tree (accelerating to
+   * 84°, sliding forward a little), bounces as it lands and sinks into the undergrowth;
+   * the low shrubs crush over fast (72°, flattening) and sink away. `onLand` fires where
+   * the crown touches the ground, with the fall direction. Its slot is zeroed only at the end.
+   */
+  breakBush(i: number, fromPos: THREE.Vector3, onLand?: (landX: number, landZ: number, dirX: number, dirZ: number) => void): void {
     const b = this.bushes[i];
     if (!b || !b.active) return;
     b.active = false;
-    this.bushSets[b.variant].set(b.slot, this.zero);
+    this.shaking = this.shaking.filter((s) => s.i !== i);
+    const [dx, dz] = this.awayFrom(b, fromPos, 0.25);
+    this.falling.push({ i, t: 0, dx, dz, landed: false, onLand });
+  }
+
+  /** A blow that does not cut: a quick damped sway (~12°) away from `fromPos` and back. */
+  shakeBush(i: number, fromPos: THREE.Vector3): void {
+    const b = this.bushes[i];
+    if (!b || !b.active) return;
+    const [dx, dz] = this.awayFrom(b, fromPos, 0.15);
+    const cur = this.shaking.find((s) => s.i === i);
+    if (cur) Object.assign(cur, { t: 0, dx, dz });
+    else this.shaking.push({ i, t: 0, dx, dz });
+  }
+
+  /** Advances the falling and swaying shrubs (only their own instance slots move). */
+  update(dt: number): void {
+    const D = Math.PI / 180;
+    const ease = (x: number) => x * x * (3 - 2 * x);
+    for (let k = this.falling.length - 1; k >= 0; k--) {
+      const f = this.falling[k];
+      const b = this.bushes[f.i];
+      f.t += dt;
+      const tall = b.variant === 2;
+      const fallT = tall ? 0.42 : 0.28;
+      const endT = tall ? 0.72 : 0.52;
+      if (f.t >= fallT && !f.landed) {
+        f.landed = true;
+        const reach = (tall ? 1.1 : 0.45) * b.scale;
+        f.onLand?.(b.x + f.dx * reach, b.z + f.dz * reach, f.dx, f.dz);
+      }
+      if (f.t >= endT) {
+        this.bushSets[b.variant].set(b.slot, this.zero);
+        this.falling.splice(k, 1);
+        continue;
+      }
+      if (tall) {
+        if (f.t < fallT) {
+          // Toppling about the base, accelerating like a falling trunk.
+          const u = f.t / fallT;
+          this.poseBush(f.i, 84 * D * u * u, f.dx, f.dz, 0.12 * b.scale * u * u);
+        } else {
+          // Lands: a little bounce (84 -> 78 -> 86°) while it shrinks and sinks into the grass.
+          const s = (f.t - fallT) / (endT - fallT);
+          const ang = s < 0.35 ? 84 - 6 * Math.sin((Math.PI * s) / 0.35) : 84 + 2 * ease((s - 0.35) / 0.65);
+          const gone = ease(s);
+          this.poseBush(f.i, ang * D, f.dx, f.dz, 0.12 * b.scale, 1 - gone, 1, 0.15 * b.scale * gone);
+        }
+      } else if (f.t < fallT) {
+        // Crushed over fast, flattening as it goes.
+        const u = f.t / fallT;
+        const e = 1 - (1 - u) * (1 - u);
+        this.poseBush(f.i, 72 * D * e, f.dx, f.dz, 0.05 * b.scale * e, 1, 1 - 0.3 * e);
+      } else {
+        const s = (f.t - fallT) / (endT - fallT);
+        const gone = ease(s);
+        this.poseBush(f.i, 72 * D, f.dx, f.dz, 0.05 * b.scale, 1 - gone, 0.7, 0.1 * b.scale * gone);
+      }
+    }
+    for (let k = this.shaking.length - 1; k >= 0; k--) {
+      const sh = this.shaking[k];
+      sh.t += dt;
+      if (sh.t >= 0.35 || !this.bushes[sh.i].active) {
+        if (this.bushes[sh.i].active) this.poseBush(sh.i, 0, sh.dx, sh.dz);
+        this.shaking.splice(k, 1);
+        continue;
+      }
+      // Damped sway: away from the blow (~12°), back past upright, settling to rest.
+      const ang = 16 * D * Math.exp(-6 * sh.t) * Math.sin((2 * Math.PI * sh.t) / 0.2) * (1 - sh.t / 0.35);
+      this.poseBush(sh.i, ang, sh.dx, sh.dz);
+    }
   }
 
   hideSmallStick(i: number): void {

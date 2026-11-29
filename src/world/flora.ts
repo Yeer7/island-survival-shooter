@@ -86,44 +86,6 @@ class CardBuilder {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-/**
- * A wild grass tuft: four curved cards in a loose star, each showing a different stretch of the
- * blade strip, 3 rows tall (24 triangles). Roots at y = 0, ~0.5 m tall before instance scale.
- * Normals lean up so the tuft takes the ground's light from every side.
- */
-export function grassTuftGeometry(CARDS = 4): THREE.BufferGeometry {
-  const r = mulberry32(31);
-  const cb = new CardBuilder();
-  // Fewer cards are a little wider so the tuft keeps its body.
-  const wide = 4 / CARDS;
-  for (let k = 0; k < CARDS; k++) {
-    const yaw = (k / CARDS) * Math.PI + (r() - 0.5) * 0.35;
-    const ax = Math.cos(yaw);
-    const az = Math.sin(yaw);
-    // Card normal (horizontal) and a small offset so the cards do not all cross in one line.
-    const nx = -az;
-    const nz = ax;
-    const off = (r() - 0.5) * 0.08;
-    const cx = nx * off;
-    const cz = nz * off;
-    const w = (0.5 + r() * 0.14) * Math.sqrt(wide);
-    const h = 0.46 + r() * 0.12;
-    const bow = (r() < 0.5 ? -1 : 1) * (0.05 + r() * 0.05);
-    const lean = 0.05 + r() * 0.08;
-    // A different window of the 1024 px strip per card (about half its width).
-    const u0 = 8 + r() * 470;
-    const box = [u0, 0, u0 + 520, 1024];
-    const n = new THREE.Vector3(nx * 0.35, 1, nz * 0.35).normalize();
-    cb.grid(1, 3, box, (s, t) => {
-      const across = (s - 0.5) * w * (1 - 0.18 * t);
-      // Bend outward along the card's normal, more toward the tips; tips also splay sideways.
-      const out = bow * t * t + lean * t;
-      return new THREE.Vector3(cx + ax * across * (1 + 0.15 * t) + nx * out, h * t, cz + az * across * (1 + 0.15 * t) + nz * out);
-    }, () => n);
-  }
-  return cb.build();
-}
-
 // ---------------------------------------------------------------- wildflowers
 
 type Box = readonly [number, number, number, number];

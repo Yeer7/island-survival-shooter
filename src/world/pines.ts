@@ -59,16 +59,16 @@ function needleTexture(): THREE.CanvasTexture {
   const g = c.getContext('2d')!;
   const r = mulberry32(19);
   g.lineCap = 'round';
-  // An open, airy spray: a thin, slightly crooked twig with alternate side twiglets of
-  // uneven length and angle, and separate tufts of needles at their tips and along them,
-  // with plenty of air between (no solid band down the middle).
+  // A full spray: a slightly crooked twig with close alternate twiglets of uneven length and
+  // angle, clothed in thick tufts of needles along the main twig and every twiglet, so no
+  // branch reads as a bare stick; the needle tips stay cut out at the edges.
   const tuft = (x: number, y: number, dir: number, n: number) => {
     for (let i = 0; i < n; i++) {
       const a = dir + (r() - 0.5) * 2.2;
-      const len = 7 + r() * 9;
+      const len = 9 + r() * 7;
       const s = 0.45 + r() * 0.55;
-      g.strokeStyle = `rgb(${Math.round(34 + 30 * s)},${Math.round(58 + 46 * s)},${Math.round(30 + 18 * s)})`;
-      g.lineWidth = 1.7 + r() * 0.8;
+      g.strokeStyle = `rgb(${Math.round(42 + 38 * s)},${Math.round(74 + 56 * s)},${Math.round(34 + 22 * s)})`;
+      g.lineWidth = 2.3 + r() * 1.0;
       g.beginPath();
       g.moveTo(x, y);
       g.quadraticCurveTo(x + Math.cos(a) * len * 0.5, y + Math.sin(a) * len * 0.5 + 1.5, x + Math.cos(a) * len, y + Math.sin(a) * len + 2.5);
@@ -83,7 +83,7 @@ function needleTexture(): THREE.CanvasTexture {
   for (let x = 8; x <= W * 0.88; x += 8) g.lineTo(x, twigY(x));
   g.stroke();
   let side = 1;
-  for (let x = 14 + r() * 8; x < W - 40; x += 16 + r() * 16) {
+  for (let x = 10 + r() * 6; x < W - 30; x += 10 + r() * 7) {
     side = -side;
     const half = (H / 2 - 12) * (1 - (x / W) * 0.6) * (0.55 + r() * 0.45);
     const ang = side * (0.5 + r() * 0.5);
@@ -96,15 +96,15 @@ function needleTexture(): THREE.CanvasTexture {
     g.lineTo(ex, ey);
     g.stroke();
     // Tufts along and at the tip of the twiglet, gaps between them.
-    const nT = 3 + Math.floor(r() * 2);
+    const nT = 4 + Math.floor(r() * 3);
     for (let k = 1; k <= nT; k++) {
       const f = k / nT;
-      tuft(x + (ex - x) * f, twigY(x) + (ey - twigY(x)) * f, ang * 0.6, 9 + Math.floor(r() * 6));
+      tuft(x + (ex - x) * f, twigY(x) + (ey - twigY(x)) * f, ang * 0.6, 14 + Math.floor(r() * 7));
     }
   }
   // The leader's tip and a few tufts on the main twig.
-  for (let x = 30; x < W * 0.9; x += 40 + r() * 30) tuft(x, twigY(x), (r() - 0.5) * 0.6, 5 + Math.floor(r() * 4));
-  tuft(W * 0.9, twigY(W * 0.9), 0, 12);
+  for (let x = 6; x < W * 0.92; x += 12 + r() * 8) tuft(x, twigY(x), (r() - 0.5) * 0.6, 10 + Math.floor(r() * 5));
+  tuft(W * 0.92, twigY(W * 0.92), 0, 18);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.flipY = false;
@@ -116,7 +116,7 @@ let needles: THREE.MeshStandardMaterial | null = null;
 /** Needle sprays: alpha-tested so light passes between the twigs and shadows are lacy. */
 export function needleMaterial(): THREE.MeshStandardMaterial {
   if (needles) return needles;
-  needles = new THREE.MeshStandardMaterial({ map: needleTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
+  needles = new THREE.MeshStandardMaterial({ map: needleTexture(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
   return needles;
 }
 
@@ -230,9 +230,9 @@ export function buildPineVariants(): PineVariant[] {
       // tilts and lengths, the outer ones hanging more.
       const side = new THREE.Vector3().crossVectors(dir, up).normalize();
       const norm = new THREE.Vector3().crossVectors(side, dir).normalize();
-      const nCards = len > 2.2 ? 4 + Math.floor(r() * 2) : 2 + Math.floor(r() * 2);
+      const nCards = len > 2.2 ? 5 + Math.floor(r() * 2) : 4;
       for (let q = 0; q < nCards; q++) {
-        const along = 0.3 + (q / nCards) * 0.6 + r() * 0.12;
+        const along = Math.min(0.92, 0.2 + (q / (nCards - 1)) * 0.72 + (r() - 0.5) * 0.06);
         const tt = (r() - 0.5) * 2.6;
         const s2 = side.clone().multiplyScalar(Math.cos(tt)).addScaledVector(norm, Math.sin(tt));
         const a = dir.clone().applyAxisAngle(norm, (r() - 0.5) * 0.6).normalize();

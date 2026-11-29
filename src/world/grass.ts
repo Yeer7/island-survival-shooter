@@ -3,13 +3,13 @@ import { AssetLibrary } from '../assets/assets';
 import { mulberry32 } from '../core/math';
 import { Terrain } from './terrain';
 import { addLeafTranslucency, addWind } from './vegetation';
-import { floraTexture, grassTuftGeometry, keepFrontNormals } from './flora';
+import { keepFrontNormals } from './flora';
 
 const CELL = 6;
 /** Instance buffer size: enough for the High preset's radius. */
-const CAPACITY = 15000;
-/** Stratified grid per 6 m cell: one tuft per 0.75 m sub-cell, jittered inside it. */
-const GRID = 8;
+const CAPACITY = 13000;
+/** Stratified grid per 6 m cell: one tuft per 0.6 m sub-cell, jittered inside it. */
+const GRID = 10;
 const PER_CELL = GRID * GRID;
 const REBUILD_STEP = 6;
 
@@ -38,28 +38,30 @@ export class GrassField {
   private dummy = new THREE.Object3D();
   private col = new THREE.Color();
   /** Grass reaches this far (m); full density to `full`, then it thins and shrinks away. */
-  private radius = 44;
+  private radius = 36;
   private full = 16;
-  private cap = 8500;
+  private cap = 6800;
 
-  /** Draw distance from the quality preset (32 / 44 / 58 m). */
+  /** Draw distance from the quality preset (26 / 36 / 48 m). */
   setRadius(r: number): void {
     this.radius = r;
-    this.full = r * 0.36;
-    this.cap = Math.min(CAPACITY, Math.round(8500 * (r / 44) ** 2));
+    this.full = r * 0.45;
+    // ~2.8 tufts per m² at full density, thinning past `full`: about 60 % of the full disc.
+    this.cap = Math.min(CAPACITY, Math.round(Math.PI * r * r * (PER_CELL / (CELL * CELL)) * 0.6));
     this.center.set(1e9, 1e9);
   }
 
   constructor(private terrain: Terrain, lib: AssetLibrary, private bare: { x: number; z: number; r: number }[] = [], private blocked: ((x: number, z: number) => boolean) | null = null) {
     void lib;
-    const geo = grassTuftGeometry(3);
-    // Real blades with a hard alpha cut. No dark ramp at the roots: the photo's own olive and
-    // straw tones carry the whole tuft, tinted toward the ground's hue per instance.
-    const mat = new THREE.MeshStandardMaterial({ map: floraTexture('grass_tuft_512.png'), alphaTest: 0.45, color: 0xffffff, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+    // Opaque 3D blades (no alpha test, so the GPU's early depth test culls hidden blades):
+    // a soft vertical ramp from olive roots to pale sunlit tips in vertex colours, tinted per
+    // tuft.
+    const geo = denseTuftGeometry();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
     addWind(mat, 0.08, 0.14);
     // DoubleSide normally flips the normal on back faces, which would point it down and
     // turn those blades black. Keep the up-normal on both sides.
-    keepFrontNormals(mat, 'grass-tuft');
+    keepFrontNormals(mat, 'grass-blades');
     addLeafTranslucency(mat);
     this.mesh = new THREE.InstancedMesh(geo, mat, CAPACITY);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -93,7 +95,7 @@ export class GrassField {
       const z = (cz + (Math.floor(i / GRID) + rand()) / GRID) * CELL;
       // Irregular clumps: a slow noise decides tall tussocks vs low tufts, plus a random part.
       const clump = this.terrain.noise.noise(x * 0.21 + 31, z * 0.21 - 7) * 0.5 + 0.5;
-      const s = 0.65 + 0.7 * THREE.MathUtils.clamp(clump * 0.65 + rand() * 0.35, 0, 1);
+      const s = 0.75 + 0.6 * THREE.MathUtils.clamp(clump * 0.65 + rand() * 0.35, 0, 1);
       const yaw = rand() * Math.PI * 2;
       const tint = 0.9 + rand() * 0.2;
       const tiltX = this.terrain.noise.noise(x * 0.35 - 3, z * 0.35 + 11) * 0.16;
@@ -101,30 +103,26 @@ export class GrassField {
       if (this.terrain.surfaceAt(x, z) !== 'grass' || this.terrain.slope(x, z) >= 0.48) continue;
       if (this.bare.some((b) => Math.hypot(x - b.x, z - b.z) < b.r)) continue;
       if (this.blocked?.(x, z)) continue;
-      // Deep forest: the carpet breaks into tufts with natural clearings of dark soil.
       const forest = this.terrain.forestAt(x, z);
-      if (forest > 0.35) {
-        const gap = this.terrain.noise.noise(x * 0.09 + 5, z * 0.09 - 17) * 0.5 + 0.5;
-        if (gap < (forest - 0.35) * 1.1 || rand() < forest * 0.3) continue;
-      }
       d.position.set(x, this.terrain.height(x, z) - 0.02, z);
       d.rotation.set(tiltX, yaw, tiltZ);
       d.scale.set(s, s * (0.85 + rand() * 0.3), s);
       d.updateMatrix();
       d.matrix.toArray(m, n * 16);
-      // Lean the photo's olive/straw toward the hue of the ground underneath (hue only, never
-      // its darkness), a little dimmer and greener under the trees.
+      // A living green per tuft (between #4f782b and #6c9638, relative to the ramp), leaning
+      // gently toward the ground's hue, in soft darker/lighter patches; ~5 % dry straw.
       this.terrain.colorAt(x, z, this.col);
       const top = Math.max(this.col.r, this.col.g, this.col.b, 1e-3);
-      const fr = THREE.MathUtils.smoothstep(forest, 0.1, 0.6);
-      const k = 0.68 + 0.12 * fr;
-      const bright = THREE.MathUtils.lerp(0.96, 0.8, fr) * tint;
-      // The photo is a pale, dry-ish olive: a fixed green bias keeps the field alive, with a
-      // few straw-coloured tufts left as they are.
-      const dry = rand() < 0.12 ? 1 : 0;
-      colors[n * 3] = THREE.MathUtils.lerp(1, this.col.r / top, k) * bright * (dry ? 1 : 0.8);
-      colors[n * 3 + 1] = THREE.MathUtils.lerp(1, this.col.g / top, k) * bright;
-      colors[n * 3 + 2] = THREE.MathUtils.lerp(1, this.col.b / top, k) * bright * (dry ? 0.95 : 0.66);
+      const live = rand();
+      const patch = 0.88 + 0.24 * (this.terrain.noise.noise(x * 0.12 - 9, z * 0.12 + 4) * 0.5 + 0.5);
+      const bright = patch * tint * THREE.MathUtils.lerp(1, 0.92, THREE.MathUtils.smoothstep(forest, 0.2, 0.8));
+      const dry = rand() < 0.05;
+      const gr = THREE.MathUtils.lerp(0.75, 1, live) * THREE.MathUtils.lerp(1, this.col.r / top, 0.15);
+      const gg = THREE.MathUtils.lerp(0.82, 1, live) * THREE.MathUtils.lerp(1, this.col.g / top, 0.15);
+      const gb = THREE.MathUtils.lerp(0.78, 1, live) * THREE.MathUtils.lerp(1, this.col.b / top, 0.15);
+      colors[n * 3] = (dry ? 1.25 : gr) * bright;
+      colors[n * 3 + 1] = (dry ? 1.08 : gg) * bright;
+      colors[n * 3 + 2] = (dry ? 0.62 : gb) * bright;
       xs[n] = x;
       zs[n] = z;
       n++;
@@ -181,4 +179,73 @@ export class GrassField {
       }
     }
   }
+}
+
+/**
+ * One opaque tuft: 16 curved blades of 2 segments and a sharp tip (3 triangles each),
+ * rooted over a small disc and fanned outward at varied angles, wide at the base
+ * (3.2-4.4 cm) narrowing to a point, 0.36-0.58 m tall. Vertex colours ramp from #5d7244
+ * at the root through #98b366 to #dcf0a8 at the tip; normals lean up so the blades take
+ * the ground's light on both faces.
+ */
+function denseTuftGeometry(): THREE.BufferGeometry {
+  const r = mulberry32(5150);
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const root = new THREE.Color(0x5d7244);
+  const mid = new THREE.Color(0x98b366);
+  const tipC = new THREE.Color(0xdcf0a8);
+  const c = new THREE.Color();
+  const ramp = (t: number, tipW: number) => (t < 0.55 ? c.copy(root).lerp(mid, t / 0.55) : c.copy(mid).lerp(tipC, ((t - 0.55) / 0.45) * tipW));
+  const up = new THREE.Vector3(0, 1, 0);
+  const BLADES = 16;
+  for (let b = 0; b < BLADES; b++) {
+    // Root on a disc (0.10-0.65 m across), denser toward the middle.
+    const ra = r() * Math.PI * 2;
+    const rr = Math.sqrt(r()) * (0.05 + r() * 0.275);
+    const bx = Math.cos(ra) * rr;
+    const bz = Math.sin(ra) * rr;
+    // Fan outward from the tuft's centre, with a random swing.
+    const az = ra + (r() - 0.5) * 1.4;
+    const dx = Math.cos(az);
+    const dz = Math.sin(az);
+    const h = 0.36 + r() * 0.22;
+    const lean = 0.1 + r() * 0.16;
+    const w = 0.032 + r() * 0.012;
+    const tipW = 0.75 + r() * 0.25;
+    // Width runs across the lean direction.
+    const sx = -dz;
+    const sz = dx;
+    const n = new THREE.Vector3(dx, 0.2, dz).normalize().lerp(up, 0.65).normalize();
+    const base = pos.length / 3;
+    const ring = (t: number, half: number) => {
+      const bend = lean * h * (t * t * 1.6 + t * 0.4);
+      const y = h * t * (1 - 0.18 * t * t * lean * 4);
+      const cx = bx + dx * bend;
+      const cz = bz + dz * bend;
+      ramp(t, tipW);
+      for (const sgn of [-1, 1]) {
+        pos.push(cx + sx * half * sgn, y, cz + sz * half * sgn);
+        nor.push(n.x, n.y, n.z);
+        col.push(c.r, c.g, c.b);
+      }
+    };
+    ring(0, w / 2);
+    ring(0.55, w * 0.36);
+    // The tip: one vertex.
+    const tBend = lean * h * 2.0;
+    pos.push(bx + dx * tBend, h * (1 - 0.18 * lean * 4), bz + dz * tBend);
+    nor.push(n.x, n.y, n.z);
+    ramp(1, tipW);
+    col.push(c.r, c.g, c.b);
+    idx.push(base, base + 1, base + 3, base, base + 3, base + 2, base + 2, base + 3, base + 4);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
 }

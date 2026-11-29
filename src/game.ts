@@ -51,12 +51,12 @@ export type Quality = 'low' | 'medium' | 'high';
 /**
  * Render quality presets (pause menu). Medium is the default: shadow map 1024 over ±46 m,
  * foliage shadows only from tree cells within 52 m, forest drawn to ~100 m (the fog has
- * closed by then), grass to 44 m, ferns/shrubs to 58 m and ~1.45 MP of pixels.
+ * closed by then), grass to 36 m, ferns/shrubs to 58 m and ~1.45 MP of pixels.
  */
 const QUALITY: Record<Quality, { pixels: number; maxRatio: number; shadow: number; shadowHalf: number; leafShadow: number; forest: number; props: number; grass: number }> = {
-  low: { pixels: 1.0e6, maxRatio: 1, shadow: 512, shadowHalf: 40, leafShadow: 0, forest: 88, props: 45, grass: 32 },
-  medium: { pixels: 1.45e6, maxRatio: 1.5, shadow: 1024, shadowHalf: 46, leafShadow: 52, forest: 100, props: 58, grass: 44 },
-  high: { pixels: 2.0e6, maxRatio: 2, shadow: 2048, shadowHalf: 64, leafShadow: 80, forest: 140, props: 80, grass: 58 },
+  low: { pixels: 1.0e6, maxRatio: 1, shadow: 512, shadowHalf: 40, leafShadow: 0, forest: 88, props: 45, grass: 26 },
+  medium: { pixels: 1.45e6, maxRatio: 1.5, shadow: 1024, shadowHalf: 46, leafShadow: 52, forest: 100, props: 58, grass: 36 },
+  high: { pixels: 2.0e6, maxRatio: 2, shadow: 2048, shadowHalf: 64, leafShadow: 80, forest: 140, props: 80, grass: 48 },
 };
 const TUTORIAL = (): string[] => [
   tr('Quebre uma mala perto do avião com o Machado', 'Break a suitcase near the plane with the Axe'),

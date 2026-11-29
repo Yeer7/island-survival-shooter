@@ -6,13 +6,11 @@ import { addLeafTranslucency, addWind } from './vegetation';
 import { floraTexture, grassTuftGeometry, keepFrontNormals } from './flora';
 
 const CELL = 6;
-const RADIUS = 65;
-const CAPACITY = 16000;
-/** Stratified grid per 6 m cell: one tuft per 0.67 m sub-cell, jittered inside it. */
-const GRID = 9;
+/** Instance buffer size: enough for the High preset's radius. */
+const CAPACITY = 15000;
+/** Stratified grid per 6 m cell: one tuft per 0.75 m sub-cell, jittered inside it. */
+const GRID = 8;
 const PER_CELL = GRID * GRID;
-/** Full density out to this distance, thinning to nothing at RADIUS. */
-const FULL = 22;
 const REBUILD_STEP = 6;
 
 interface Cell {
@@ -39,10 +37,22 @@ export class GrassField {
   private center = new THREE.Vector2(1e9, 1e9);
   private dummy = new THREE.Object3D();
   private col = new THREE.Color();
+  /** Grass reaches this far (m); full density to `full`, then it thins and shrinks away. */
+  private radius = 44;
+  private full = 16;
+  private cap = 8500;
+
+  /** Draw distance from the quality preset (32 / 44 / 58 m). */
+  setRadius(r: number): void {
+    this.radius = r;
+    this.full = r * 0.36;
+    this.cap = Math.min(CAPACITY, Math.round(8500 * (r / 44) ** 2));
+    this.center.set(1e9, 1e9);
+  }
 
   constructor(private terrain: Terrain, lib: AssetLibrary, private bare: { x: number; z: number; r: number }[] = [], private blocked: ((x: number, z: number) => boolean) | null = null) {
     void lib;
-    const geo = grassTuftGeometry();
+    const geo = grassTuftGeometry(3);
     // Real blades with a hard alpha cut. No dark ramp at the roots: the photo's own olive and
     // straw tones carry the whole tuft, tinted toward the ground's hue per instance.
     const mat = new THREE.MeshStandardMaterial({ map: floraTexture('grass_tuft_512.png'), alphaTest: 0.45, color: 0xffffff, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
@@ -130,24 +140,32 @@ export class GrassField {
     this.center.set(x, z);
     const im = this.mesh.instanceMatrix.array as Float32Array;
     const ic = this.mesh.instanceColor!.array as Float32Array;
+    const RADIUS = this.radius;
+    const FULL = this.full;
+    const CAP = this.cap;
     let count = 0;
     const r = Math.ceil(RADIUS / CELL);
     const pcx = Math.floor(x / CELL);
     const pcz = Math.floor(z / CELL);
-    for (let dz = -r; dz <= r && count < CAPACITY; dz++) {
-      for (let dx = -r; dx <= r && count < CAPACITY; dx++) {
+    for (let dz = -r; dz <= r && count < CAP; dz++) {
+      for (let dx = -r; dx <= r && count < CAP; dx++) {
         const cx = pcx + dx;
         const cz = pcz + dz;
         const cellDist = Math.hypot((cx + 0.5) * CELL - x, (cz + 0.5) * CELL - z);
         if (cellDist > RADIUS + CELL) continue;
         const c = this.cell(cx, cz);
-        for (let i = 0; i < c.n && count < CAPACITY; i++) {
+        for (let i = 0; i < c.n && count < CAP; i++) {
           const dist = Math.hypot(c.x[i] - x, c.z[i] - z);
           if (dist > RADIUS) continue;
-          // Full density close by, thinning toward the edge of the disc.
           // Full density close by, then thinning more and more toward the edge.
           if (dist > FULL && ((i * 7919) % 997) / 997 > Math.pow(1 - (dist - FULL) / (RADIUS - FULL), 1.7)) continue;
           im.set(c.m.subarray(i * 16, i * 16 + 16), count * 16);
+          // ...and shrinking into the ground over the last third, so the edge never pops.
+          const k = 1 - 0.75 * THREE.MathUtils.smoothstep(dist, RADIUS * 0.62, RADIUS);
+          if (k < 1) {
+            const o = count * 16;
+            for (const j of [0, 1, 2, 4, 5, 6, 8, 9, 10]) im[o + j] *= k;
+          }
           ic.set(c.c.subarray(i * 3, i * 3 + 3), count * 3);
           count++;
         }
@@ -159,7 +177,7 @@ export class GrassField {
     // Forget cells far behind so the cache stays small on long walks.
     if (this.cells.size > 2500) {
       for (const [k, c] of this.cells) {
-        if (c.n === 0 || Math.hypot(c.x[0] - x, c.z[0] - z) > RADIUS * 2) this.cells.delete(k);
+        if (c.n === 0 || Math.hypot(c.x[0] - x, c.z[0] - z) > this.radius * 2) this.cells.delete(k);
       }
     }
   }

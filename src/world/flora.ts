@@ -91,10 +91,11 @@ const UP = new THREE.Vector3(0, 1, 0);
  * blade strip, 3 rows tall (24 triangles). Roots at y = 0, ~0.5 m tall before instance scale.
  * Normals lean up so the tuft takes the ground's light from every side.
  */
-export function grassTuftGeometry(): THREE.BufferGeometry {
+export function grassTuftGeometry(CARDS = 4): THREE.BufferGeometry {
   const r = mulberry32(31);
   const cb = new CardBuilder();
-  const CARDS = 4;
+  // Fewer cards are a little wider so the tuft keeps its body.
+  const wide = 4 / CARDS;
   for (let k = 0; k < CARDS; k++) {
     const yaw = (k / CARDS) * Math.PI + (r() - 0.5) * 0.35;
     const ax = Math.cos(yaw);
@@ -105,7 +106,7 @@ export function grassTuftGeometry(): THREE.BufferGeometry {
     const off = (r() - 0.5) * 0.08;
     const cx = nx * off;
     const cz = nz * off;
-    const w = 0.5 + r() * 0.14;
+    const w = (0.5 + r() * 0.14) * Math.sqrt(wide);
     const h = 0.46 + r() * 0.12;
     const bow = (r() < 0.5 ? -1 : 1) * (0.05 + r() * 0.05);
     const lean = 0.05 + r() * 0.08;

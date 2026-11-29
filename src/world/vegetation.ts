@@ -82,7 +82,10 @@ class InstancedSet {
   readonly meshes: THREE.InstancedMesh[];
   count = 0;
 
+  private castsShadow: boolean;
+
   constructor(parts: InstancePart[], capacity: number, castShadow: boolean) {
+    this.castsShadow = castShadow;
     this.meshes = parts.map((p) => {
       const m = new THREE.InstancedMesh(p.geometry, p.material, Math.max(1, capacity));
       m.castShadow = castShadow;
@@ -109,10 +112,15 @@ class InstancedSet {
   }
 
   /** Hides the whole set when its bounds are further than `maxDist` from `eye` (lost in fog). */
-  cullFar(eye: THREE.Vector3, maxDist: number): void {
-    for (const m of this.meshes) {
+  cullFar(eye: THREE.Vector3, maxDist: number, leafShadowDist = Infinity): void {
+    for (let i = 0; i < this.meshes.length; i++) {
+      const m = this.meshes[i];
       const s = m.boundingSphere;
-      m.visible = !s || eye.distanceTo(s.center) - s.radius < maxDist;
+      const d = s ? eye.distanceTo(s.center) - s.radius : 0;
+      m.visible = d < maxDist;
+      // Foliage (every part after the bark) of far cells stays out of the shadow pass:
+      // millions of alpha-tested card triangles for shadows nobody can make out.
+      if (i > 0 && this.castsShadow) m.castShadow = d < leafShadowDist;
     }
   }
 
@@ -284,7 +292,7 @@ export class Forest {
 
     const rand = mulberry32(4242);
     const placed: { x: number; z: number; kind: 'pine' | 'palm' }[] = [];
-    const minDist = 2.9;
+    const minDist = 3.4;
     // A coarse grid so the spacing test stays cheap with ~900 trees.
     const cellOf = (x: number, z: number) => `${Math.floor(x / 8)}:${Math.floor(z / 8)}`;
     const grid = new Map<string, { x: number; z: number }[]>();
@@ -319,7 +327,7 @@ export class Forest {
     // The rest of the island: a stratified grid with full random jitter inside each cell, a
     // tree in every valid cell, so the forest is evenly closed everywhere (no noise holes,
     // no straight rows). Only the intentional exclusions, the lake and the sand stay open.
-    const STEP = 5.3;
+    const STEP = 6.2;
     for (let gz = -250; gz < 250 && placed.length < count; gz += STEP) {
       for (let gx = -250; gx < 250 && placed.length < count; gx += STEP) {
         attempts++;
@@ -331,7 +339,7 @@ export class Forest {
         if (terrain.slope(x, z) > 0.48) continue;
         if (Math.hypot(x - LAKE_CENTER.x, z - LAKE_CENTER.z) < LAKE_RADIUS * 1.2) continue;
         if (exclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) continue;
-        if (!near(x, z, Math.min(minDist, 2.8))) place({ x, z, kind: 'pine' });
+        if (!near(x, z, minDist)) place({ x, z, kind: 'pine' });
       }
     }
 
@@ -354,7 +362,7 @@ export class Forest {
 
     // Variant per tree first (pine or broadleaf in patches; palms on the beach), then one
     // instanced set per variant and 96 m map cell.
-    const CELL = 64;
+    const CELL = 40;
     const plan = placed.map((p) => {
       const palm = p.kind === 'palm';
       // Mixed tree by tree, ~78 % broadleaves to ~22 % pines, the share drifting only
@@ -429,8 +437,8 @@ export class Forest {
   }
 
   /** Skips the tree cells (both passes) that the fog has already swallowed. */
-  cullFar(eye: THREE.Vector3, maxDist: number): void {
-    for (const s of this.sets) s.cullFar(eye, maxDist);
+  cullFar(eye: THREE.Vector3, maxDist: number, leafShadowDist = Infinity): void {
+    for (const s of this.sets) s.cullFar(eye, maxDist, leafShadowDist);
   }
 
   private setOf(t: Tree): InstancedSet {
@@ -1281,7 +1289,7 @@ export class Props {
       bushPlan.push({ x, y: h - 0.05, z, s, rotY: rand() * 6, variant, bright: 0.85 + rand() * 0.3 });
     }
     {
-      const BCELL = 64;
+      const BCELL = 40;
       const byCell = new Map<string, number>();
       const cellKey = (p: { x: number; z: number; variant: number }) => `${p.variant}:${Math.floor(p.x / BCELL)}:${Math.floor(p.z / BCELL)}`;
       for (const p of bushPlan) byCell.set(cellKey(p), (byCell.get(cellKey(p)) ?? 0) + 1);
@@ -1372,7 +1380,13 @@ export class Props {
     // the cells lost in the fog are skipped like the shrubs.
     {
       const fernMats = new Set<THREE.Material>();
-      const shapes = [0, 1, 2, 3].map((k) => lib.parts('fernForest', { by: 'height', value: [1.05, 0.9, 0.75, 0.62][k] }, k));
+      // Only the two light shapes (~800 tris each); the two ~2300-tri ones are dropped and
+      // the light ones vary by scale and yaw instead.
+      const tris = (parts: InstancePart[]) => parts.reduce((s, p) => s + (p.geometry.index ? p.geometry.index.count : p.geometry.attributes.position.count) / 3, 0);
+      const shapes = [0, 1, 2, 3]
+        .map((k) => lib.parts('fernForest', { by: 'height', value: [1.05, 0.9, 0.75, 0.62][k] }, k))
+        .sort((a, b) => tris(a) - tris(b))
+        .slice(0, 2);
       for (const parts of shapes) {
         for (const p of parts) {
           const m = p.material as THREE.MeshStandardMaterial;
@@ -1410,9 +1424,9 @@ export class Props {
         }
         if (terrain.surfaceAt(x, z) !== 'grass' || excluded(x, z) || blocked(x, z) || terrain.isInLake(x, z) || terrain.slope(x, z) > 0.45) continue;
         if (terrain.forestAt(x, z) < 0.25 || nearTree(x, z, 0.55)) continue;
-        plan.push({ x, z, s: 0.85 + rand() * 0.45, yaw: rand() * 6.3, shape: Math.floor(rand() * 4), b: 1.5 + rand() * 0.35 });
+        plan.push({ x, z, s: 0.75 + rand() * 0.6, yaw: rand() * 6.3, shape: Math.floor(rand() * shapes.length), b: 1.5 + rand() * 0.35 });
       }
-      const FCELL = 64;
+      const FCELL = 40;
       const key = (p: { x: number; z: number; shape: number }) => `${p.shape}:${Math.floor(p.x / FCELL)}:${Math.floor(p.z / FCELL)}`;
       const counts = new Map<string, number>();
       for (const p of plan) counts.set(key(p), (counts.get(key(p)) ?? 0) + 1);

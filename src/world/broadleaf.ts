@@ -137,7 +137,7 @@ export function buildBroadleafVariants(): PineVariant[] {
     const leafCluster = (at: THREE.Vector3, spread: number, n: number) => {
       for (let k = 0; k < n; k++) {
         const p = at.clone().add(new THREE.Vector3((r() - 0.5) * spread, (r() - 0.3) * spread * 0.6, (r() - 0.5) * spread));
-        cards.push({ c: p, size: 2.0 + r() * 1.4, tilt: (r() - 0.5) * 1.2, az: r() * Math.PI });
+        cards.push({ c: p, size: (2.0 + r() * 1.4) * 1.18, tilt: (r() - 0.5) * 1.2, az: r() * Math.PI });
       }
     };
     for (let k = 0; k < v.limbs; k++) {
@@ -153,9 +153,9 @@ export function buildBroadleafVariants(): PineVariant[] {
       for (let f = 0; f < forks; f++) {
         const d2 = dir.clone().applyAxisAngle(up, (f - (forks - 1) / 2) * 0.9 + (r() - 0.5) * 0.3).add(new THREE.Vector3(0, 0.15, 0)).normalize();
         const tip = limb(end, d2, 2.0 + r() * 1.4, 0.07);
-        leafCluster(tip, 3.2, 13);
-        leafCluster(end.clone().lerp(tip, 0.5), 2.6, 8);
-        leafCluster(end, 2.4, 4);
+        leafCluster(tip, 3.2, 7);
+        leafCluster(end.clone().lerp(tip, 0.5), 2.6, 4);
+        leafCluster(end, 2.4, 2);
       }
     }
     // Secondary mid-height branches: shorter, more level, filling the band at eye level
@@ -167,13 +167,13 @@ export function buildBroadleafVariants(): PineVariant[] {
       const dir = outward.clone().add(new THREE.Vector3(0, 0.35 + r() * 0.25, 0)).normalize();
       const from = spine(y).addScaledVector(outward, radius(y) * 0.6);
       const end = limb(from, dir, 2.0 + r() * 1.2, 0.07);
-      leafCluster(end, 2.6, 7);
-      leafCluster(from.clone().lerp(end, 0.55), 2.0, 4);
+      leafCluster(end, 2.6, 4);
+      leafCluster(from.clone().lerp(end, 0.55), 2.0, 2);
     }
     // The leader continues up into the middle of the crown.
     const lead = limb(spine(trunkTop), new THREE.Vector3(0.05, 1, 0.03).normalize(), H - trunkTop - 1.2, radius(trunkTop));
-    leafCluster(lead, 3.6, 16);
-    leafCluster(spine(trunkTop + 1), 4.2, 12);
+    leafCluster(lead, 3.6, 9);
+    leafCluster(spine(trunkTop + 1), 4.2, 6);
 
     // Leaf cards: crossed pairs, normals leaning up so the crown lights like a canopy.
     const pos: number[] = [];

@@ -47,7 +47,17 @@ interface Interactable {
   run: () => void;
 }
 
-const PIXEL_BUDGET = 2.4e6;
+export type Quality = 'low' | 'medium' | 'high';
+/**
+ * Render quality presets (pause menu). Medium is the default: shadow map 1024 over ±46 m,
+ * foliage shadows only from tree cells within 52 m, forest drawn to ~100 m (the fog has
+ * closed by then), grass to 44 m, ferns/shrubs to 58 m and ~1.45 MP of pixels.
+ */
+const QUALITY: Record<Quality, { pixels: number; maxRatio: number; shadow: number; shadowHalf: number; leafShadow: number; forest: number; props: number; grass: number }> = {
+  low: { pixels: 1.0e6, maxRatio: 1, shadow: 512, shadowHalf: 40, leafShadow: 0, forest: 88, props: 45, grass: 32 },
+  medium: { pixels: 1.45e6, maxRatio: 1.5, shadow: 1024, shadowHalf: 46, leafShadow: 52, forest: 100, props: 58, grass: 44 },
+  high: { pixels: 2.0e6, maxRatio: 2, shadow: 2048, shadowHalf: 64, leafShadow: 80, forest: 140, props: 80, grass: 58 },
+};
 const TUTORIAL = (): string[] => [
   tr('Quebre uma mala perto do avião com o Machado', 'Break a suitcase near the plane with the Axe'),
   tr('Corte 1 árvore e pegue 1 tora com [E]', 'Chop 1 tree and pick up 1 log with [E]'),
@@ -378,7 +388,8 @@ export class Game implements CombatWorld {
     );
     if (save) this.applySave(save);
     else this.stageFirstAnimal();
-    this.onResize();
+    const savedQ = store.get('aotf.quality');
+    this.setQuality(savedQ === 'low' || savedQ === 'high' ? savedQ : 'medium');
     window.addEventListener('resize', () => this.onResize());
     this.warmUp();
     this.renderer.setAnimationLoop(() => this.frame());
@@ -411,7 +422,8 @@ export class Game implements CombatWorld {
   private onResize(): void {
     const w = innerWidth;
     const h = innerHeight;
-    const ratio = clamp(Math.sqrt(PIXEL_BUDGET / (w * h)), 0.75, Math.min(devicePixelRatio, 2));
+    const q = QUALITY[this.quality];
+    const ratio = clamp(Math.sqrt(q.pixels / (w * h)), 0.6, Math.min(devicePixelRatio, q.maxRatio));
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
@@ -430,6 +442,17 @@ export class Game implements CombatWorld {
 
   /** Sound volume in percent (0-100) from the menu slider, saved like the sensitivity. */
   volume = 80;
+  quality: Quality = 'medium';
+
+  /** Applies a render quality preset (shadows, resolution, draw distances) and saves it. */
+  setQuality(q: Quality): void {
+    this.quality = q;
+    const c = QUALITY[q];
+    this.sky.setShadowQuality(c.shadow, c.shadowHalf);
+    this.grass.setRadius(c.grass);
+    store.set('aotf.quality', q);
+    this.onResize();
+  }
 
   setVolume(pct: number): void {
     this.volume = pct;
@@ -602,11 +625,12 @@ export class Game implements CombatWorld {
 
   private render(): void {
     const r = this.renderer;
-    // Forest cells past the point where the fog is ~96 % opaque cost draws and millions of
+    // Forest cells past the preset's range (the fog has all but closed there) cost draws and millions of
     // triangles for nothing: skip them (the fog colour is all that would show there).
-    const fogEnd = Math.min(320, 1.8 / Math.max(1e-4, (this.scene.fog as THREE.FogExp2).density));
-    this.forest.cullFar(this.camera.position, fogEnd);
-    this.props.cullFar(this.camera.position, Math.min(fogEnd, 85));
+    const q = QUALITY[this.quality];
+    const fogEnd = Math.min(q.forest, 1.8 / Math.max(1e-4, (this.scene.fog as THREE.FogExp2).density));
+    this.forest.cullFar(this.camera.position, fogEnd, q.leafShadow);
+    this.props.cullFar(this.camera.position, Math.min(fogEnd, q.props));
     r.clear();
     r.render(this.scene, this.camera);
     if (this.started) {

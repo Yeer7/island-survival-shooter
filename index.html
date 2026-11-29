@@ -111,6 +111,14 @@
         width: 160px;
         accent-color: #d97706;
       }
+      .quality {
+        background: #1d2622;
+        color: #e8efe9;
+        border: 1px solid #4a5a52;
+        border-radius: 4px;
+        padding: 3px 6px;
+        font: inherit;
+      }
       .sens span {
         width: 44px;
         text-align: left;
@@ -238,6 +246,13 @@
         <label class="sens"><span data-i18n="vol" style="width: auto"></span>
           <input id="vol" type="range" min="0" max="100" step="5" value="80" />
           <span id="vol-val">80%</span>
+        </label>
+        <label class="sens"><span data-i18n="quality" style="width: auto"></span>
+          <select id="quality" class="quality">
+            <option value="low" data-i18n="qLow"></option>
+            <option value="medium" data-i18n="qMed"></option>
+            <option value="high" data-i18n="qHigh"></option>
+          </select>
         </label>
         <div class="actions">
           <button id="play-btn"></button>

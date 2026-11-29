@@ -114,14 +114,10 @@ export class DayNight {
 
     this.key = new THREE.DirectionalLight(0xfff1d6, 2.4);
     this.key.castShadow = true;
-    this.key.shadow.mapSize.set(2048, 2048);
     const s = this.key.shadow.camera;
-    s.left = -70;
-    s.right = 70;
-    s.top = 70;
-    s.bottom = -70;
     s.near = 1;
     s.far = 400;
+    this.setShadowQuality(1024, 46);
     this.key.shadow.bias = -0.0006;
     this.key.shadow.normalBias = 0.04;
     scene.add(this.key);
@@ -203,7 +199,7 @@ export class DayNight {
 
     this.fog.color.copy(this.horizon);
     // Daytime haze: layers of milky air between the trunks, thinning nothing up close.
-    this.fog.density = lerp(0.0036, 0.013, this.daylight);
+    this.fog.density = lerp(0.0036, 0.015, this.daylight);
     if (this.indoor) {
       // Inside the cave: dense blue-black fog, no sun or moon, a faint cold fill.
       this.fog.color.setHex(0x10161e);
@@ -234,10 +230,34 @@ export class DayNight {
     u.uTime.value = time;
 
     // Shadow camera follows the player, snapped to texels so shadows don't crawl.
-    const texel = 140 / 2048;
+    const texel = (this.shadowHalf * 2) / this.shadowSize;
     const fx = Math.round(focus.x / texel) * texel;
     const fz = Math.round(focus.z / texel) * texel;
     this.key.target.position.set(fx, focus.y, fz);
     this.key.position.set(fx + this.keyDir.x * 200, focus.y + this.keyDir.y * 200, fz + this.keyDir.z * 200);
+  }
+
+  private shadowSize = 1024;
+  private shadowHalf = 46;
+
+  /**
+   * Sun shadow map size and reach (half-width of the box around the player, m). Inside the
+   * forest nobody reads shadow edges at 70 m, so a 1024 map over ±46 m is the default.
+   */
+  setShadowQuality(size: number, half: number): void {
+    this.shadowSize = size;
+    this.shadowHalf = half;
+    const sh = this.key.shadow;
+    sh.mapSize.set(size, size);
+    const c = sh.camera;
+    c.left = -half;
+    c.right = half;
+    c.top = half;
+    c.bottom = -half;
+    c.updateProjectionMatrix();
+    if (sh.map) {
+      sh.map.dispose();
+      sh.map = null;
+    }
   }
 }

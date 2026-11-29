@@ -1,6 +1,6 @@
 import { AssetLibrary, setLibrary } from './assets/assets';
 import { SaveStore } from './core/save';
-import { Game } from './game';
+import { Game, Quality } from './game';
 import { startGallery } from './ui/gallery';
 import { Lang, getLang, onLangChange, setLang, tr } from './ui/i18n';
 
@@ -19,6 +19,10 @@ function menuText(): Record<string, string> {
     ),
     sens: tr('Sensibilidade do mouse', 'Mouse sensitivity'),
     vol: tr('Volume do som', 'Sound volume'),
+    quality: tr('Qualidade gráfica', 'Graphics quality'),
+    qLow: tr('Baixa', 'Low'),
+    qMed: tr('Média', 'Medium'),
+    qHigh: tr('Alta', 'High'),
     newgame: tr('Novo Jogo (Apagar Save)', 'New Game (Erase Save)'),
     credits: tr('Créditos CC0', 'CC0 Credits'),
     creditsBody: `<h2>${tr('Créditos', 'Credits')}</h2>
@@ -114,6 +118,9 @@ async function boot(): Promise<void> {
     game.setSensitivity(v);
     sensVal.textContent = `${v.toFixed(2)}×`;
   });
+  const quality = document.getElementById('quality') as HTMLSelectElement;
+  quality.value = game.quality;
+  quality.addEventListener('change', () => game.setQuality(quality.value as Quality));
   vol.value = String(game.volume);
   volVal.textContent = `${Math.round(game.volume)}%`;
   vol.addEventListener('input', () => {

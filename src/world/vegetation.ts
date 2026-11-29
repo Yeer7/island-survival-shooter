@@ -10,6 +10,7 @@ import { buildBroadleafVariants, broadleafLeafMaterial } from './broadleaf';
 import { PALM_CUT, buildPalmVariants, palmMaterials, palmStumpGeometry } from './palms';
 import { PINE_CUT, TrunkSpec, barkMaterial, buildPineVariants, needleMaterial, pineCutMaterial, pineStumpGeometry } from './pines';
 import { SEA_LEVEL } from './terrain';
+import { celandineGeometry, floraTexture, flowerPatchGeometry, keepFrontNormals, periwinkleGeometry } from './flora';
 
 export interface Exclusion {
   x: number;
@@ -1073,6 +1074,10 @@ export class Props {
   private static readonly UP = new THREE.Vector3(0, 1, 0);
   private animAxis = new THREE.Vector3();
   readonly bushSets: InstancedSet[];
+  /** Fern sets per (shape, 64 m cell), culled with the shrubs. */
+  private fernSets: InstancedSet[] = [];
+  /** Fallen logs (centre, unit axis, length, radius): ferns gather along them. */
+  private logSpots: { x: number; z: number; ax: number; az: number; len: number; r: number }[] = [];
   private pebbles: InstancedSet;
   private stickMesh: THREE.InstancedMesh;
   private dummy = new THREE.Object3D();
@@ -1270,63 +1275,130 @@ export class Props {
 
     this.buildFallenLogs(terrain, colliders, rand, nearTree, excluded, blocked);
 
-    // Wildflowers: low clumps of purple-blue lupin spikes, sparse in the forest and thicker
-    // along the lake's margin. One instanced draw, no shadows.
+    // Wildflower beds from photographed CC0 atlases (Poly Haven): blue-violet periwinkle and
+    // yellow lesser celandine, in small drifts around the lake, in clearings and along the
+    // forest edge. One instanced draw per species, cards cut with a hard alpha test.
     {
-      const parts: THREE.BufferGeometry[] = [];
-      const paint = (g: THREE.BufferGeometry, c: THREE.Color) => {
-        const n = g.toNonIndexed();
-        n.deleteAttribute('uv');
-        const a = new Float32Array(n.attributes.position.count * 3);
-        for (let i = 0; i < a.length; i += 3) c.toArray(a, i);
-        n.setAttribute('color', new THREE.BufferAttribute(a, 3));
-        parts.push(n);
+      const flowerMat = (file: string, key: string) => {
+        const m = new THREE.MeshStandardMaterial({ map: floraTexture(file), alphaTest: 0.45, roughness: 0.7, metalness: 0, side: THREE.DoubleSide });
+        addWind(m, 0.06, 0.12);
+        keepFrontNormals(m, key);
+        addLeafTranslucency(m);
+        return m;
       };
-      const fr = mulberry32(808);
-      for (let k = 0; k < 4; k++) {
-        const ox = (fr() - 0.5) * 0.35;
-        const oz = (fr() - 0.5) * 0.35;
-        const h = 0.32 + fr() * 0.22;
-        const stem = new THREE.CylinderGeometry(0.008, 0.012, h, 4, 1, true);
-        stem.translate(ox, h / 2, oz);
-        paint(stem, new THREE.Color(0x4d6a2e));
-        const spike = new THREE.ConeGeometry(0.035, h * 0.55, 6, 3);
-        const sp = spike.attributes.position;
-        for (let i = 0; i < sp.count; i++) {
-          const t = sp.getY(i) / (h * 0.55) + 0.5;
-          const bump = 1 + 0.25 * Math.sin(t * 30 + i);
-          sp.setX(i, sp.getX(i) * bump);
-          sp.setZ(i, sp.getZ(i) * bump);
+      const beds: { geo: THREE.BufferGeometry; mat: THREE.Material; n: number; lake: number; scale: number; tint: () => void }[] = [
+        {
+          geo: flowerPatchGeometry(periwinkleGeometry, [11, 12, 13]),
+          mat: flowerMat('flower_periwinkle_512.png', 'periwinkle'),
+          n: 520,
+          lake: 0.5,
+          scale: 1.05,
+          // Shifts the photo's pink toward the blue-violet of the wild plant.
+          tint: () => color.setRGB(0.56 + rand() * 0.08, 0.7 + rand() * 0.08, 1.05),
+        },
+        {
+          geo: flowerPatchGeometry(celandineGeometry, [21, 22, 23]),
+          mat: flowerMat('flower_celandine_512.png', 'celandine'),
+          n: 460,
+          lake: 0.55,
+          scale: 1.35,
+          tint: () => color.setScalar(0.92 + rand() * 0.14),
+        },
+      ];
+      for (const bed of beds) {
+        const set = new InstancedSet([{ geometry: bed.geo, material: bed.mat }], bed.n, false);
+        let ft = 0;
+        while (set.count < bed.n && ft < 60000) {
+          ft++;
+          // A drift centre, then 4-9 patches scattered around it.
+          const lakeSide = rand() < bed.lake;
+          const a = rand() * Math.PI * 2;
+          const cx = lakeSide ? LAKE_CENTER.x + Math.cos(a) * LAKE_RADIUS * (1.0 + rand() * 0.45) : (rand() - 0.5) * 480;
+          const cz = lakeSide ? LAKE_CENTER.z + Math.sin(a) * LAKE_RADIUS * (1.0 + rand() * 0.45) : (rand() - 0.5) * 480;
+          if (terrain.surfaceAt(cx, cz) !== 'grass' || excluded(cx, cz) || blocked(cx, cz) || terrain.isInLake(cx, cz)) continue;
+          // Away from the lake: clearings and forest edges, not deep shade.
+          if (!lakeSide && (terrain.forestAt(cx, cz) > 0.55 || rand() < 0.4)) continue;
+          const patches = 4 + Math.floor(rand() * 6);
+          for (let k = 0; k < patches && set.count < bed.n; k++) {
+            const pa = rand() * Math.PI * 2;
+            const pr = Math.sqrt(rand()) * 2.6;
+            const x = cx + Math.cos(pa) * pr;
+            const z = cz + Math.sin(pa) * pr;
+            if (terrain.surfaceAt(x, z) !== 'grass' || blocked(x, z) || terrain.isInLake(x, z) || nearTree(x, z, 0.6)) continue;
+            d.position.set(x, terrain.height(x, z) - 0.015, z);
+            d.rotation.set(0, rand() * 6.3, 0);
+            d.scale.setScalar(bed.scale * (0.85 + rand() * 0.4));
+            d.updateMatrix();
+            bed.tint();
+            set.push(d.matrix, color);
+          }
         }
-        spike.computeVertexNormals();
-        spike.translate(ox, h + h * 0.22, oz);
-        paint(spike, new THREE.Color().setHSL(0.72 + fr() * 0.06, 0.45, 0.55 + fr() * 0.1));
-        const leaf = new THREE.PlaneGeometry(0.16, 0.05);
-        leaf.rotateX(-Math.PI / 2 + 0.4);
-        leaf.rotateY(fr() * Math.PI);
-        leaf.translate(ox, 0.05, oz);
-        paint(leaf, new THREE.Color(0x50703a));
+        set.finish(this.group);
       }
-      const flowerGeo = mergeGeometries(parts, false)!;
-      const flowerMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
-      const flowers = new InstancedSet([{ geometry: flowerGeo, material: flowerMat }], 420, false);
-      let ft = 0;
-      while (flowers.count < 420 && ft < 40000) {
-        ft++;
-        const lakeSide = rand() < 0.45;
-        const a = rand() * Math.PI * 2;
-        const x = lakeSide ? LAKE_CENTER.x + Math.cos(a) * (LAKE_RADIUS * (1.0 + rand() * 0.45)) : (rand() - 0.5) * 500;
-        const z = lakeSide ? LAKE_CENTER.z + Math.sin(a) * (LAKE_RADIUS * (1.0 + rand() * 0.45)) : (rand() - 0.5) * 500;
-        if (terrain.surfaceAt(x, z) !== 'grass' || excluded(x, z) || blocked(x, z) || terrain.isInLake(x, z)) continue;
-        if (!lakeSide && rand() < 0.5) continue;
-        d.position.set(x, terrain.height(x, z) - 0.02, z);
-        d.rotation.set(0, rand() * 6, 0);
-        d.scale.setScalar(0.8 + rand() * 0.5);
+    }
+
+    // Ferns: the photoscanned Pine Forest fern (Poly Haven fern_02, 4 shapes) in the
+    // understorey, under the trees and along fallen logs. One set per (shape, 64 m cell) so
+    // the cells lost in the fog are skipped like the shrubs.
+    {
+      const fernMats = new Set<THREE.Material>();
+      const shapes = [0, 1, 2, 3].map((k) => lib.parts('fernForest', { by: 'height', value: [1.05, 0.9, 0.75, 0.62][k] }, k));
+      for (const parts of shapes) {
+        for (const p of parts) {
+          const m = p.material as THREE.MeshStandardMaterial;
+          if (fernMats.has(m)) continue;
+          fernMats.add(m);
+          m.alphaTest = 0.45;
+          m.side = THREE.DoubleSide;
+          m.roughness = 0.8;
+          addWind(m, 0.12, 0.08);
+          keepFrontNormals(m, 'fern');
+          addLeafTranslucency(m);
+        }
+      }
+      const FERNS = 450;
+      const plan: { x: number; z: number; s: number; yaw: number; shape: number; b: number }[] = [];
+      let tries2 = 0;
+      while (plan.length < FERNS && tries2 < 80000) {
+        tries2++;
+        let x: number;
+        let z: number;
+        if (this.logSpots.length && rand() < 0.3) {
+          // Beside a fallen log, on either flank.
+          const L = this.logSpots[Math.floor(rand() * this.logSpots.length)];
+          const t = (rand() - 0.5) * L.len * 0.9;
+          const side = (rand() < 0.5 ? -1 : 1) * (L.r + 0.35 + rand() * 0.6);
+          x = L.x + L.ax * t - L.az * side;
+          z = L.z + L.az * t + L.ax * side;
+        } else {
+          const tr = tree.trees[Math.floor(rand() * tree.trees.length)];
+          if (!tr) break;
+          const a = rand() * Math.PI * 2;
+          const rr = 0.9 + rand() * 2.8;
+          x = tr.x + Math.cos(a) * rr;
+          z = tr.z + Math.sin(a) * rr;
+        }
+        if (terrain.surfaceAt(x, z) !== 'grass' || excluded(x, z) || blocked(x, z) || terrain.isInLake(x, z) || terrain.slope(x, z) > 0.45) continue;
+        if (terrain.forestAt(x, z) < 0.25 || nearTree(x, z, 0.55)) continue;
+        plan.push({ x, z, s: 0.85 + rand() * 0.45, yaw: rand() * 6.3, shape: Math.floor(rand() * 4), b: 1.5 + rand() * 0.35 });
+      }
+      const FCELL = 64;
+      const key = (p: { x: number; z: number; shape: number }) => `${p.shape}:${Math.floor(p.x / FCELL)}:${Math.floor(p.z / FCELL)}`;
+      const counts = new Map<string, number>();
+      for (const p of plan) counts.set(key(p), (counts.get(key(p)) ?? 0) + 1);
+      const byCell = new Map<string, InstancedSet>();
+      for (const [k, n] of counts) byCell.set(k, new InstancedSet(shapes[Number(k.split(':')[0])], n, false));
+      for (const p of plan) {
+        d.position.set(p.x, terrain.height(p.x, p.z) - 0.03, p.z);
+        d.rotation.set(0, p.yaw, 0);
+        d.scale.setScalar(p.s);
         d.updateMatrix();
-        color.setHSL(0.7 + rand() * 0.08, 0.5, 0.55 + rand() * 0.2).multiplyScalar(1.6);
-        flowers.push(d.matrix, color);
+        byCell.get(key(p))!.push(d.matrix, color.setScalar(p.b));
       }
-      flowers.finish(this.group);
+      for (const set of byCell.values()) {
+        set.finish(this.group);
+        this.fernSets.push(set);
+      }
     }
 
     // Lily pads: round, notched leaves resting on the calm water near the lake's edge,
@@ -1525,6 +1597,7 @@ export class Props {
       d.updateMatrix();
       tint.setScalar(0.8 + rand() * 0.3);
       logs.push(d.matrix, tint);
+      this.logSpots.push({ x, z, ax, az, len, r });
       const top = y + r * 0.95;
       const nc = Math.max(2, Math.round(len / (r * 1.6)));
       for (let k = 0; k <= nc; k++) {
@@ -1538,6 +1611,7 @@ export class Props {
   /** Skips the shrub cells the fog has already swallowed (they are small: a shorter range). */
   cullFar(eye: THREE.Vector3, maxDist: number): void {
     for (const s of this.bushSets) s.cullFar(eye, maxDist);
+    for (const s of this.fernSets) s.cullFar(eye, maxDist);
   }
 
   /** Ray vs shrubs (a sphere over each one's leafy mass). */

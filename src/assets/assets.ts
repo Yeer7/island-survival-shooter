@@ -16,6 +16,7 @@ export const ASSET_FILES = {
   rockRound: 'assets/nature/rock_round.glb',
   rockSmall: 'assets/nature/rock_small.glb',
   pebble: 'assets/nature/pebble.glb',
+  fernForest: 'assets/nature/fern_forest.glb',
   grass: 'assets/ultimate/Grass_Small.gltf',
   can: 'assets/survivalpack/Can_Red.fbx',
   backpack: 'assets/survivalpack/Backpack.fbx',

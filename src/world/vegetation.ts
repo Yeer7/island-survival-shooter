@@ -107,6 +107,14 @@ class InstancedSet {
     }
   }
 
+  /** Hides the whole set when its bounds are further than `maxDist` from `eye` (lost in fog). */
+  cullFar(eye: THREE.Vector3, maxDist: number): void {
+    for (const m of this.meshes) {
+      const s = m.boundingSphere;
+      m.visible = !s || eye.distanceTo(s.center) - s.radius < maxDist;
+    }
+  }
+
   finish(group: THREE.Group): void {
     for (const m of this.meshes) {
       m.count = this.count;
@@ -272,7 +280,7 @@ export class Forest {
 
     const rand = mulberry32(4242);
     const placed: { x: number; z: number; kind: 'pine' | 'palm' }[] = [];
-    const minDist = 4.4;
+    const minDist = 2.9;
     // A coarse grid so the spacing test stays cheap with ~900 trees.
     const cellOf = (x: number, z: number) => `${Math.floor(x / 8)}:${Math.floor(z / 8)}`;
     const grid = new Map<string, { x: number; z: number }[]>();
@@ -299,12 +307,12 @@ export class Forest {
         const x = gv.x + Math.cos(a) * r;
         const z = gv.z + Math.sin(a) * r;
         if (terrain.slope(x, z) > 0.34 || terrain.height(x, z) < 3) continue;
-        if (near(x, z, 4.2)) continue;
+        if (near(x, z, 2.9)) continue;
         place({ x, z, kind: 'pine' });
         n++;
       }
     }
-    while (placed.length < count && attempts < 160000) {
+    while (placed.length < count && attempts < 400000) {
       attempts++;
       const x = (rand() - 0.5) * 520;
       const z = (rand() - 0.5) * 520;
@@ -381,7 +389,9 @@ export class Forest {
     const tint = new THREE.Color();
     plan.forEach((p, i) => {
       const palm = p.kind === 'palm';
-      const scale = palm ? 0.8 + rand() * 0.45 : 0.9 + rand() * 0.22;
+      // Real spread of size: ~30 % young/mid trees (0.55-0.82, ~6-11 m crowns) closing the
+      // band between the trunks of the 17-22 m giants.
+      const scale = palm ? 0.8 + rand() * 0.45 : rand() < 0.3 ? 0.55 + rand() * 0.27 : 0.82 + rand() * 0.36;
       const variant = p.variant;
       const y = terrain.height(p.x, p.z) - 0.1;
       const height = this.heights[variant] * scale;
@@ -406,6 +416,11 @@ export class Forest {
     for (const s of this.sets) s.finish(this.group);
     this.stumps.finish(this.group);
     this.palmStumps.finish(this.group);
+  }
+
+  /** Skips the tree cells (both passes) that the fog has already swallowed. */
+  cullFar(eye: THREE.Vector3, maxDist: number): void {
+    for (const s of this.sets) s.cullFar(eye, maxDist);
   }
 
   private setOf(t: Tree): InstancedSet {
@@ -1040,7 +1055,7 @@ export class Props {
   readonly smallRocks: { x: number; y: number; z: number; active: boolean }[] = [];
   readonly smallSticks: { x: number; y: number; z: number; active: boolean }[] = [];
   /** Every shrub: where it stands, its size, which instanced set and slot draws it. */
-  readonly bushes: { x: number; y: number; z: number; scale: number; rotY: number; variant: number; slot: number; active: boolean }[] = [];
+  readonly bushes: { x: number; y: number; z: number; scale: number; rotY: number; variant: number; set: number; slot: number; active: boolean }[] = [];
   /** Shrubs being cut down (toppling, then sinking away) and shrubs swaying from a blow. */
   private falling: { i: number; t: number; dx: number; dz: number; landed: boolean; onLand?: (landX: number, landZ: number, dirX: number, dirZ: number) => void }[] = [];
   private shaking: { i: number; t: number; dx: number; dz: number }[] = [];
@@ -1061,7 +1076,22 @@ export class Props {
     const rand = mulberry32(99);
     const d = this.dummy;
     const color = new THREE.Color();
-    const nearTree = (x: number, z: number, r: number) => tree.trees.some((t) => Math.hypot(t.x - x, t.z - z) < r);
+    // Trees in an 8 m hash: with ~1750 trees a linear scan per placement try is far too slow.
+    const treeGrid = new Map<string, Tree[]>();
+    for (const t of tree.trees) {
+      const k = `${Math.floor(t.x / 8)}:${Math.floor(t.z / 8)}`;
+      let l = treeGrid.get(k);
+      if (!l) treeGrid.set(k, (l = []));
+      l.push(t);
+    }
+    const nearTree = (x: number, z: number, r: number) => {
+      const n = Math.ceil(r / 8);
+      const gx = Math.floor(x / 8);
+      const gz = Math.floor(z / 8);
+      for (let i = -n; i <= n; i++)
+        for (let j = -n; j <= n; j++) for (const t of treeGrid.get(`${gx + i}:${gz + j}`) ?? []) if ((t.x - x) ** 2 + (t.z - z) ** 2 < r * r) return true;
+      return false;
+    };
     const excluded = (x: number, z: number, pad = 0) => exclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r + pad);
 
     // Boulders: CC0 rocks normalised to a 2 m footprint (radius ~1), scaled per instance.
@@ -1157,10 +1187,12 @@ export class Props {
 
     // Shrubs built in code (dark twigs, alpha-cut moss/olive leaf sprays, four shapes from a
     // low spreading bush to a tall open sapling); swaying, no cast shadows.
-    const BUSHES_PER_VARIANT = 150;
-    const bushSets = buildBushVariants().map((parts) => new InstancedSet(parts, BUSHES_PER_VARIANT, false));
+    const BUSHES_PER_VARIANT = 260;
+    const bushVariants = buildBushVariants();
+    // One instanced set per (variant, 64 m cell), like the trees: far cells are culled.
+    const bushSets: InstancedSet[] = [];
     this.bushSets = bushSets;
-    for (const set of bushSets) for (const m of set.meshes) addWind(m.material as THREE.Material, 0.1, 0.06);
+    for (const parts of bushVariants) for (const p of parts) addWind(p.material as THREE.Material, 0.1, 0.06);
     {
       // Leaf sprays are double-sided cards: keep their up-leaning normal on both faces.
       const lm = bushMaterials().leaf;
@@ -1172,12 +1204,13 @@ export class Props {
       lm.customProgramCacheKey = () => 'bush-leaves-wind';
       addLeafTranslucency(lm);
     }
-    const bushCount = () => bushSets.reduce((s2, b2) => s2 + b2.count, 0);
+    const perVariant = bushVariants.map(() => 0);
+    const bushPlan: { x: number; y: number; z: number; s: number; rotY: number; variant: number; bright: number }[] = [];
     tries = 0;
-    while (bushCount() < BUSHES_PER_VARIANT * bushSets.length && tries < 90000) {
+    while (bushPlan.length < BUSHES_PER_VARIANT * bushVariants.length && tries < 240000) {
       tries++;
       // Some shrubs crowd the edge of the wreck's clearing; the rest spread over the island.
-      const inGrove = grove && rand() < 0.12;
+      const inGrove = grove && rand() < 0.1;
       const ga = rand() * Math.PI * 2;
       const gr = grove ? grove.r0 + rand() * (grove.r1 - grove.r0) : 0;
       const x = inGrove ? grove.x + Math.cos(ga) * gr : (rand() - 0.5) * 500;
@@ -1187,22 +1220,39 @@ export class Props {
       // Shrubs keep off the wreck's dirt, the luggage and the ramp, and out of tree trunks;
       // they gather under the trees more than in the open.
       if (blocked(x, z) || nearTree(x, z, 1.2)) continue;
-      if (!inGrove && !nearTree(x, z, 6) && rand() < 0.5) continue;
-      const variant = Math.floor(rand() * bushSets.length);
-      const set = bushSets[variant];
-      if (set.count >= BUSHES_PER_VARIANT) continue;
+      // The understorey fills the gaps under the trees; open ground keeps only a few.
+      if (!inGrove && !nearTree(x, z, 5) && rand() < 0.85) continue;
+      const variant = Math.floor(rand() * bushVariants.length);
+      if (perVariant[variant] >= BUSHES_PER_VARIANT) continue;
+      perVariant[variant]++;
       const s = variant === 2 ? 0.9 + rand() * 0.25 : 0.95 + rand() * 0.6;
-      d.position.set(x, h - 0.05, z);
-      const rotY = rand() * 6;
-      d.rotation.set(0, rotY, 0);
-      d.scale.setScalar(s);
-      d.updateMatrix();
       // Shrubs only vary in brightness (their leaves carry the colour).
-      color.setScalar(0.85 + rand() * 0.3);
-      const slot = set.push(d.matrix, color);
-      this.bushes.push({ x, y: h - 0.05, z, scale: s, rotY, variant, slot, active: true });
+      bushPlan.push({ x, y: h - 0.05, z, s, rotY: rand() * 6, variant, bright: 0.85 + rand() * 0.3 });
+    }
+    {
+      const BCELL = 64;
+      const byCell = new Map<string, number>();
+      const cellKey = (p: { x: number; z: number; variant: number }) => `${p.variant}:${Math.floor(p.x / BCELL)}:${Math.floor(p.z / BCELL)}`;
+      for (const p of bushPlan) byCell.set(cellKey(p), (byCell.get(cellKey(p)) ?? 0) + 1);
+      const setIndex = new Map<string, number>();
+      for (const [key, n] of byCell) {
+        setIndex.set(key, bushSets.length);
+        bushSets.push(new InstancedSet(bushVariants[Number(key.split(':')[0])], n, false));
+      }
+      for (const p of bushPlan) {
+        const si = setIndex.get(cellKey(p))!;
+        d.position.set(p.x, p.y, p.z);
+        d.rotation.set(0, p.rotY, 0);
+        d.scale.setScalar(p.s);
+        d.updateMatrix();
+        color.setScalar(p.bright);
+        const slot = bushSets[si].push(d.matrix, color);
+        this.bushes.push({ x: p.x, y: p.y, z: p.z, scale: p.s, rotY: p.rotY, variant: p.variant, set: si, slot, active: true });
+      }
     }
     for (const b2 of bushSets) b2.finish(this.group);
+
+    this.buildFallenLogs(terrain, colliders, rand, nearTree, excluded, blocked);
 
     // Wildflowers: low clumps of purple-blue lupin spikes, sparse in the forest and thicker
     // along the lake's margin. One instanced draw, no shadows.
@@ -1350,6 +1400,130 @@ export class Props {
     this.group.add(this.stickMesh);
   }
 
+  /**
+   * ~110 moss-covered fallen logs lying in the forest (one instanced draw): the pine bark
+   * with dark-green moss painted on top in vertex colours and rotten pale-brown ends.
+   * They break up the flat floor and block the low view; each one is
+   * a row of low colliders the player steps around or jumps.
+   */
+  private buildFallenLogs(terrain: Terrain, colliders: ColliderGrid, rand: () => number, nearTree: (x: number, z: number, r: number) => boolean, excluded: (x: number, z: number, pad?: number) => boolean, blocked: (x: number, z: number) => boolean): void {
+    // Unit log along +X: length 1 (-0.5..0.5), radius 1, irregular section.
+    const lr = mulberry32(2718);
+    const ph = [lr() * 6, lr() * 6, lr() * 6];
+    const body = new THREE.CylinderGeometry(1, 1, 1, 12, 12, false);
+    body.rotateZ(Math.PI / 2);
+    {
+      const p = body.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const y = p.getY(i);
+        const z = p.getZ(i);
+        const a = Math.atan2(z, y);
+        const rr = Math.hypot(y, z);
+        if (rr < 1e-3) continue;
+        const k = 1 + 0.07 * Math.sin(a * 3 + ph[0]) + 0.05 * Math.sin(a * 5 + x * 9 + ph[1]) - 0.08 * Math.abs(x) + 0.04 * Math.sin(x * 14 + ph[2]);
+        p.setY(i, y * k);
+        p.setZ(i, z * k);
+      }
+      body.computeVertexNormals();
+    }
+    const geo = body.toNonIndexed();
+    geo.deleteAttribute('uv');
+    // Bark UVs from the cylinder coordinates (around, along), and the moss in colours.
+    {
+      const p = geo.attributes.position;
+      const n = geo.attributes.normal;
+      const uv = new Float32Array(p.count * 2);
+      const col = new Float32Array(p.count * 3);
+      const bark = new THREE.Color(0.86, 0.82, 0.78);
+      const moss = new THREE.Color(0.2, 0.33, 0.12);
+      const mossDeep = new THREE.Color(0.13, 0.22, 0.09);
+      const rot = new THREE.Color(0.62, 0.5, 0.38);
+      const c = new THREE.Color();
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const y = p.getY(i);
+        const z = p.getZ(i);
+        uv[i * 2] = (Math.atan2(z, y) / (Math.PI * 2) + 0.5) * 3;
+        uv[i * 2 + 1] = x * 4.5;
+        const ny = n.getY(i);
+        const end = Math.abs(n.getX(i)) > 0.9 && Math.abs(x) > 0.45;
+        if (end) c.copy(rot);
+        else {
+          // Moss on the upper side, in patches, creeping down the flanks here and there.
+          const patch = 0.5 + 0.5 * Math.sin(x * 11 + ph[0]) * Math.cos(Math.atan2(z, y) * 2 + x * 5 + ph[1]);
+          const m = THREE.MathUtils.smoothstep(ny + patch * 0.55, 0.15, 0.75);
+          c.copy(bark).lerp(patch > 0.6 ? mossDeep : moss, m);
+        }
+        c.toArray(col, i * 3);
+      }
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
+    const mat = barkMaterial().clone();
+    mat.vertexColors = true;
+    mat.color.setHex(0xc8bdb0);
+    const N = 115;
+    const logs = new InstancedSet([{ geometry: geo, material: mat }], N, true);
+    const d = this.dummy;
+    const tint = new THREE.Color();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    let tries = 0;
+    while (logs.count < N && tries < 40000) {
+      tries++;
+      const x = (rand() - 0.5) * 480;
+      const z = (rand() - 0.5) * 480;
+      if (terrain.surfaceAt(x, z) !== 'grass' || excluded(x, z, 3) || blocked(x, z) || terrain.isInLake(x, z)) continue;
+      // In the forest: a tree near, but none under the log.
+      if (!nearTree(x, z, 7)) continue;
+      const len = 3.5 + rand() * 5.5;
+      const r = 0.22 + rand() * 0.22;
+      const yaw = rand() * Math.PI;
+      const ax = Math.cos(yaw);
+      const az = -Math.sin(yaw);
+      const x0 = x - (ax * len) / 2;
+      const z0 = z - (az * len) / 2;
+      const x1 = x + (ax * len) / 2;
+      const z1 = z + (az * len) / 2;
+      let clear = true;
+      for (let k = 0; k <= 4 && clear; k++) {
+        const t = k / 4;
+        const px = x0 + (x1 - x0) * t;
+        const pz = z0 + (z1 - z0) * t;
+        if (nearTree(px, pz, r + 0.9) || terrain.slope(px, pz) > 0.3 || blocked(px, pz)) clear = false;
+      }
+      if (!clear) continue;
+      const h0 = terrain.height(x0, z0);
+      const h1 = terrain.height(x1, z1);
+      const hm = terrain.height(x, z);
+      const pitch = Math.atan2(h1 - h0, len);
+      // Sunk ~30 % of its radius, and never above the ground in the middle.
+      const y = Math.min((h0 + h1) / 2, hm) + r * 0.7;
+      d.position.set(x, y, z);
+      e.set(0, yaw, pitch, 'YZX');
+      q.setFromEuler(e);
+      // A slight roll so the stubs and moss do not all face the same way.
+      d.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (rand() - 0.5) * 0.8));
+      d.scale.set(len, r, r);
+      d.updateMatrix();
+      tint.setScalar(0.8 + rand() * 0.3);
+      logs.push(d.matrix, tint);
+      const top = y + r * 0.95;
+      const nc = Math.max(2, Math.round(len / (r * 1.6)));
+      for (let k = 0; k <= nc; k++) {
+        const t = k / nc - 0.5;
+        colliders.add({ x: x + ax * len * t * 0.92, z: z + az * len * t * 0.92, r: r * 0.95, y0: y - r, y1: top, kind: 'rock', ref: 0 });
+      }
+    }
+    logs.finish(this.group);
+  }
+
+  /** Skips the shrub cells the fog has already swallowed (they are small: a shorter range). */
+  cullFar(eye: THREE.Vector3, maxDist: number): void {
+    for (const s of this.bushSets) s.cullFar(eye, maxDist);
+  }
+
   /** Ray vs shrubs (a sphere over each one's leafy mass). */
   raycastBush(o: THREE.Vector3, d: THREE.Vector3, maxDist: number, inflate = 0): { t: number; index: number } | null {
     let best = maxDist;
@@ -1408,7 +1582,7 @@ export class Props {
     this.animP.set(b.x + dx * slide, b.y - sink, b.z + dz * slide);
     const s = b.scale * shrink;
     this.animS.set(s, s * squash, s);
-    this.bushSets[b.variant].set(b.slot, this.animM.compose(this.animP, this.animQ, this.animS));
+    this.bushSets[b.set].set(b.slot, this.animM.compose(this.animP, this.animQ, this.animS));
   }
 
   /**
@@ -1454,7 +1628,7 @@ export class Props {
         f.onLand?.(b.x + f.dx * reach, b.z + f.dz * reach, f.dx, f.dz);
       }
       if (f.t >= endT) {
-        this.bushSets[b.variant].set(b.slot, this.zero);
+        this.bushSets[b.set].set(b.slot, this.zero);
         this.falling.splice(k, 1);
         continue;
       }

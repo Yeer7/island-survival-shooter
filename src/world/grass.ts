@@ -157,6 +157,12 @@ export class GrassField {
       if (this.terrain.surfaceAt(x, z) !== 'grass' || this.terrain.slope(x, z) >= 0.34) continue;
       if (this.bare.some((b) => Math.hypot(x - b.x, z - b.z) < b.r)) continue;
       if (this.blocked?.(x, z)) continue;
+      // Deep forest: the carpet breaks into tufts with natural clearings of dark soil.
+      const forest = this.terrain.forestAt(x, z);
+      if (forest > 0.35) {
+        const gap = this.terrain.noise.noise(x * 0.09 + 5, z * 0.09 - 17) * 0.5 + 0.5;
+        if (gap < (forest - 0.35) * 1.1 || rand() < forest * 0.3) continue;
+      }
       d.position.set(x, this.terrain.height(x, z) - 0.02, z);
       d.rotation.set(0, yaw, 0);
       d.scale.set(s, s * (0.9 + rand() * 0.25), s);
@@ -164,9 +170,11 @@ export class GrassField {
       d.matrix.toArray(m, n * 16);
       // Take the hue of the ground underneath so the carpet blends with the terrain.
       this.terrain.colorAt(x, z, this.col);
-      colors[n * 3] = this.col.r * 1.22 * tint;
-      colors[n * 3 + 1] = this.col.g * 1.24 * tint;
-      colors[n * 3 + 2] = this.col.b * 1.12 * tint;
+      // Open grass is lifted a little; under the trees it stays dark and damp.
+      const fr = THREE.MathUtils.smoothstep(forest, 0.1, 0.6);
+      colors[n * 3] = this.col.r * THREE.MathUtils.lerp(1.22, 0.85, fr) * tint;
+      colors[n * 3 + 1] = this.col.g * THREE.MathUtils.lerp(1.24, 0.85, fr) * tint;
+      colors[n * 3 + 2] = this.col.b * THREE.MathUtils.lerp(1.12, 0.85, fr) * tint;
       xs[n] = x;
       zs[n] = z;
       n++;

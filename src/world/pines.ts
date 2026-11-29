@@ -112,8 +112,8 @@ export function needleMaterial(): THREE.MeshStandardMaterial {
 
 /** Tall forest pines: a clean trunk to ~5 m, a few dead stubs, then a high, wide crown. */
 const VARIANTS = [
-  { height: 17.0, seed: 5, branches: 18, clear: 5.0 },
-  { height: 19.5, seed: 13, branches: 20, clear: 5.4 },
+  { height: 17.0, seed: 5, branches: 21, clear: 2.0 },
+  { height: 19.5, seed: 13, branches: 23, clear: 2.8 },
 ];
 
 

@@ -218,7 +218,7 @@ export class Game implements CombatWorld {
     const save = SaveStore.load();
 
     const exclusions = [
-      { x: this.crash.center.x, z: this.crash.center.z, r: 25 },
+      { x: this.crash.center.x, z: this.crash.center.z, r: 19 },
       { x: this.dock.start.x, z: this.dock.start.z, r: 7 },
       { x: this.village.center.x, z: this.village.center.z, r: this.village.radius },
       { x: this.cave.arena.x, z: this.cave.arena.z, r: 20 },
@@ -229,7 +229,7 @@ export class Game implements CombatWorld {
       onFallStart: (t) => this.onTreeFallStart(t),
       onLanded: (t, d, c) => this.onTreeLanded(t, d, c),
       onSettled: (t, d, a) => this.onTreeSettled(t, d, a),
-    }, lib, 900, [{ x: this.crash.center.x, z: this.crash.center.z, r0: 25, r1: 60, count: 140 }]);
+    }, lib, 1750, [{ x: this.crash.center.x, z: this.crash.center.z, r0: 19, r1: 54, count: 210 }]);
     this.scene.add(this.forest.group);
     this.props = new Props(this.terrain, this.colliders, exclusions, this.forest, lib, (x, z) => this.crash.grassBlocked(x, z), { x: this.crash.center.x, z: this.crash.center.z, r0: 9, r1: 34 });
     this.scene.add(this.props.group);
@@ -602,6 +602,11 @@ export class Game implements CombatWorld {
 
   private render(): void {
     const r = this.renderer;
+    // Forest cells past the point where the fog is ~96 % opaque cost draws and millions of
+    // triangles for nothing: skip them (the fog colour is all that would show there).
+    const fogEnd = Math.min(320, 1.8 / Math.max(1e-4, (this.scene.fog as THREE.FogExp2).density));
+    this.forest.cullFar(this.camera.position, fogEnd);
+    this.props.cullFar(this.camera.position, Math.min(fogEnd, 90));
     r.clear();
     r.render(this.scene, this.camera);
     if (this.started) {

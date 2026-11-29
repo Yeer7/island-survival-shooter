@@ -53,11 +53,16 @@ function leafTexture(): THREE.CanvasTexture {
     const len = 12 + r() * 12;
     const w = len * (0.42 + r() * 0.12);
     const rot = r() * Math.PI * 2;
-    const t = 0.55 + r() * 0.45;
+    const t = 0.45 + r() * 0.55;
     g.save();
     g.translate(x, y);
     g.rotate(rot);
-    g.fillStyle = `rgb(${Math.round(74 + 58 * t)},${Math.round(98 + 58 * t)},${Math.round(42 + 26 * t)})`;
+    // Deep forest greens: mostly cool forest green, some olive moss, a few dark leaves in
+    // the cluster's shade (centre), a rare sunlit one; never a uniform lime.
+    const shade = 1 - 0.28 * (1 - d / (S * 0.44));
+    const pick = r();
+    const [cr, cg, cb] = pick < 0.5 ? [34 + 34 * t, 66 + 50 * t, 34 + 22 * t] : pick < 0.82 ? [52 + 36 * t, 70 + 44 * t, 28 + 16 * t] : pick < 0.95 ? [24 + 20 * t, 46 + 30 * t, 26 + 14 * t] : [78 + 34 * t, 104 + 36 * t, 46 + 16 * t];
+    g.fillStyle = `rgb(${Math.round(cr * shade)},${Math.round(cg * shade)},${Math.round(cb * shade)})`;
     g.beginPath();
     g.moveTo(0, -len / 2);
     g.quadraticCurveTo(w, 0, 0, len / 2);
@@ -85,8 +90,8 @@ export function broadleafLeafMaterial(): THREE.MeshStandardMaterial {
 }
 
 const VARIANTS = [
-  { height: 17.5, seed: 41, limbs: 6, clear: 6.0 },
-  { height: 20.5, seed: 59, limbs: 7, clear: 6.8 },
+  { height: 17.5, seed: 41, limbs: 6, clear: 3.4 },
+  { height: 20.5, seed: 59, limbs: 7, clear: 4.2 },
 ];
 
 export function buildBroadleafVariants(): PineVariant[] {
@@ -148,10 +153,22 @@ export function buildBroadleafVariants(): PineVariant[] {
       for (let f = 0; f < forks; f++) {
         const d2 = dir.clone().applyAxisAngle(up, (f - (forks - 1) / 2) * 0.9 + (r() - 0.5) * 0.3).add(new THREE.Vector3(0, 0.15, 0)).normalize();
         const tip = limb(end, d2, 2.0 + r() * 1.4, 0.07);
-        leafCluster(tip, 3.2, 11);
-        leafCluster(end.clone().lerp(tip, 0.5), 2.6, 6);
-        leafCluster(end, 2.4, 3);
+        leafCluster(tip, 3.2, 13);
+        leafCluster(end.clone().lerp(tip, 0.5), 2.6, 8);
+        leafCluster(end, 2.4, 4);
       }
+    }
+    // Secondary mid-height branches: shorter, more level, filling the band at eye level
+    // to ~9 m between the trunks so the horizon closes.
+    for (let k = 0; k < 4; k++) {
+      const y = v.clear + 0.4 + k * 1.15 + r() * 0.5;
+      const az = k * 1.9 + 0.7 + r() * 0.5;
+      const outward = new THREE.Vector3(Math.cos(az), 0, Math.sin(az));
+      const dir = outward.clone().add(new THREE.Vector3(0, 0.35 + r() * 0.25, 0)).normalize();
+      const from = spine(y).addScaledVector(outward, radius(y) * 0.6);
+      const end = limb(from, dir, 2.0 + r() * 1.2, 0.07);
+      leafCluster(end, 2.6, 7);
+      leafCluster(from.clone().lerp(end, 0.55), 2.0, 4);
     }
     // The leader continues up into the middle of the crown.
     const lead = limb(spine(trunkTop), new THREE.Vector3(0.05, 1, 0.03).normalize(), H - trunkTop - 1.2, radius(trunkTop));

@@ -29,7 +29,7 @@ export class Terrain {
   readonly heightTexture: THREE.DataTexture;
   private lastSand = 0;
   private lastRock = 0;
-  private colorCache: { sand: THREE.Color; wet: THREE.Color; grass: THREE.Color; forest: THREE.Color; rock: THREE.Color; dark: THREE.Color; mud: THREE.Color; seabed: THREE.Color };
+  private colorCache: { sand: THREE.Color; wet: THREE.Color; grass: THREE.Color; forest: THREE.Color; humus: THREE.Color; rock: THREE.Color; dark: THREE.Color; mud: THREE.Color; seabed: THREE.Color };
 
   constructor(seed = 1337) {
     this.noise = new Simplex2D(mulberry32(seed));
@@ -37,7 +37,9 @@ export class Terrain {
       sand: new THREE.Color(0xe3cf9a),
       wet: new THREE.Color(0xb59f6c),
       grass: new THREE.Color(0x80924e),
-      forest: new THREE.Color(0x5c6238),
+      // Damp forest floor: dark humus and leaf litter, patched with darker pine earth.
+      forest: new THREE.Color(0x2b331d),
+      humus: new THREE.Color(0x2a2317),
       rock: new THREE.Color(0x8a8781),
       dark: new THREE.Color(0x5f5c58),
       mud: new THREE.Color(0x6e6142),
@@ -169,6 +171,13 @@ export class Terrain {
     return (2.3 + smoothstep(40, 190, z) * 0.2) * 0.7;
   }
 
+  private floorTmp = new THREE.Color();
+
+  /** 0 in open grassland, 1 deep in the forest (same field that sets the tree density). */
+  forestAt(x: number, z: number): number {
+    return smoothstep(-0.2, 0.4, this.noise.noise(x * 0.012 + 70, z * 0.012 - 30));
+  }
+
   surfaceAt(x: number, z: number): Surface {
     const h = this.height(x, z);
     const wl = this.waterLevelAt(x, z);
@@ -196,8 +205,11 @@ export class Terrain {
     } else if (h < 0.55) {
       out.copy(c.wet).lerp(c.sand, smoothstep(0.1, 0.55, h));
     } else {
-      const forest = smoothstep(-0.2, 0.4, n.noise(x * 0.012 + 70, z * 0.012 - 30));
-      out.copy(c.grass).lerp(c.forest, forest * 0.8 + v * 0.2);
+      const forest = this.forestAt(x, z);
+      // Patches of darker pine earth in the forest floor.
+      const patch = smoothstep(-0.1, 0.5, n.noise(x * 0.045 - 13, z * 0.045 + 21));
+      this.floorTmp.copy(c.forest).lerp(c.humus, patch * 0.75);
+      out.copy(c.grass).lerp(this.floorTmp, Math.min(1, forest * 0.9 + v * 0.15));
       const sandMix = 1 - smoothstep(beachTop - 0.3, beachTop + 0.4, h);
       out.lerp(c.sand, sandMix);
       this.lastSand = sandMix;

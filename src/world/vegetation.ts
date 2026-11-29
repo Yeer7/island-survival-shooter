@@ -312,19 +312,23 @@ export class Forest {
         n++;
       }
     }
-    while (placed.length < count && attempts < 400000) {
-      attempts++;
-      const x = (rand() - 0.5) * 520;
-      const z = (rand() - 0.5) * 520;
-      const h = terrain.height(x, z);
-      const beachTop = terrain.beachTopAt(z);
-      if (h < beachTop + 0.8 || h > 34) continue;
-      if (terrain.slope(x, z) > 0.34) continue;
-      if (Math.hypot(x - LAKE_CENTER.x, z - LAKE_CENTER.z) < LAKE_RADIUS * 1.2) continue;
-      if (exclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) continue;
-      const density = terrain.noise.noise(x * 0.012 + 70, z * 0.012 - 30) * 0.5 + 0.5;
-      if (rand() > 0.45 + density * 0.8) continue;
-      if (!near(x, z, minDist)) place({ x, z, kind: 'pine' });
+    // The rest of the island: a stratified grid with full random jitter inside each cell, a
+    // tree in every valid cell, so the forest is evenly closed everywhere (no noise holes,
+    // no straight rows). Only the intentional exclusions, the lake and the sand stay open.
+    const STEP = 5.3;
+    for (let gz = -250; gz < 250 && placed.length < count; gz += STEP) {
+      for (let gx = -250; gx < 250 && placed.length < count; gx += STEP) {
+        attempts++;
+        const x = gx + rand() * STEP;
+        const z = gz + rand() * STEP;
+        const h = terrain.height(x, z);
+        const beachTop = terrain.beachTopAt(z);
+        if (h < beachTop + 0.35 || h > 38) continue;
+        if (terrain.slope(x, z) > 0.48) continue;
+        if (Math.hypot(x - LAKE_CENTER.x, z - LAKE_CENTER.z) < LAKE_RADIUS * 1.2) continue;
+        if (exclusions.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) continue;
+        if (!near(x, z, Math.min(minDist, 2.8))) place({ x, z, kind: 'pine' });
+      }
     }
 
     // Palms along the southern beach, on the sand strip.
@@ -391,7 +395,9 @@ export class Forest {
       const palm = p.kind === 'palm';
       // Real spread of size: ~30 % young/mid trees (0.55-0.82, ~6-11 m crowns) closing the
       // band between the trunks of the 17-22 m giants.
-      const scale = palm ? 0.8 + rand() * 0.45 : rand() < 0.3 ? 0.55 + rand() * 0.27 : 0.82 + rand() * 0.36;
+      // A gentle noise drift in size from stand to stand (never a gap).
+      const drift = palm ? 1 : 1 + 0.05 * terrain.noise.noise(p.x * 0.02 + 3, p.z * 0.02 - 8);
+      const scale = (palm ? 0.8 + rand() * 0.45 : rand() < 0.3 ? 0.55 + rand() * 0.27 : 0.82 + rand() * 0.36) * drift;
       const variant = p.variant;
       const y = terrain.height(p.x, p.z) - 0.1;
       const height = this.heights[variant] * scale;
@@ -1187,7 +1193,7 @@ export class Props {
 
     // Shrubs built in code (dark twigs, alpha-cut moss/olive leaf sprays, four shapes from a
     // low spreading bush to a tall open sapling); swaying, no cast shadows.
-    const BUSHES_PER_VARIANT = 260;
+    const BUSHES_PER_VARIANT = 480;
     const bushVariants = buildBushVariants();
     // One instanced set per (variant, 64 m cell), like the trees: far cells are culled.
     const bushSets: InstancedSet[] = [];
@@ -1206,23 +1212,33 @@ export class Props {
     }
     const perVariant = bushVariants.map(() => 0);
     const bushPlan: { x: number; y: number; z: number; s: number; rotY: number; variant: number; bright: number }[] = [];
-    tries = 0;
-    while (bushPlan.length < BUSHES_PER_VARIANT * bushVariants.length && tries < 240000) {
-      tries++;
-      // Some shrubs crowd the edge of the wreck's clearing; the rest spread over the island.
-      const inGrove = grove && rand() < 0.1;
-      const ga = rand() * Math.PI * 2;
-      const gr = grove ? grove.r0 + rand() * (grove.r1 - grove.r0) : 0;
-      const x = inGrove ? grove.x + Math.cos(ga) * gr : (rand() - 0.5) * 500;
-      const z = inGrove ? grove.z + Math.sin(ga) * gr : (rand() - 0.5) * 500;
+    // Candidates: a ring at the edge of the wreck's clearing, then a jittered grid over the
+    // whole island (one spot per cell), visited in shuffled order so the per-variant budget
+    // never runs out in one corner and leaves another bare.
+    const cand: { x: number; z: number; inGrove: boolean }[] = [];
+    if (grove) {
+      for (let k = 0; k < 190; k++) {
+        const ga = rand() * Math.PI * 2;
+        const gr = grove.r0 + rand() * (grove.r1 - grove.r0);
+        cand.push({ x: grove.x + Math.cos(ga) * gr, z: grove.z + Math.sin(ga) * gr, inGrove: true });
+      }
+    }
+    const BSTEP = 6.2;
+    for (let gz = -250; gz < 250; gz += BSTEP) for (let gx = -250; gx < 250; gx += BSTEP) cand.push({ x: gx + rand() * BSTEP, z: gz + rand() * BSTEP, inGrove: false });
+    for (let i = cand.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [cand[i], cand[j]] = [cand[j], cand[i]];
+    }
+    for (const { x, z, inGrove } of cand) {
+      if (bushPlan.length >= BUSHES_PER_VARIANT * bushVariants.length) break;
       if (terrain.surfaceAt(x, z) !== 'grass' || (!inGrove && excluded(x, z))) continue;
       const h = terrain.height(x, z);
-      // Shrubs keep off the wreck's dirt, the luggage and the ramp, and out of tree trunks;
-      // they gather under the trees more than in the open.
+      // Shrubs keep off the wreck's dirt, the luggage and the ramp, and out of tree trunks.
       if (blocked(x, z) || nearTree(x, z, 1.2)) continue;
-      // The understorey fills the gaps under the trees; open ground keeps only a few.
-      if (!inGrove && !nearTree(x, z, 5) && rand() < 0.85) continue;
-      const variant = Math.floor(rand() * bushVariants.length);
+      // Concentrated in the forest: open grassland keeps only a few.
+      if (!inGrove && terrain.forestAt(x, z) < 0.3 && !nearTree(x, z, 5) && rand() < 0.8) continue;
+      let variant = Math.floor(rand() * bushVariants.length);
+      for (let k = 0; k < bushVariants.length && perVariant[variant] >= BUSHES_PER_VARIANT; k++) variant = (variant + 1) % bushVariants.length;
       if (perVariant[variant] >= BUSHES_PER_VARIANT) continue;
       perVariant[variant]++;
       const s = variant === 2 ? 0.9 + rand() * 0.25 : 0.95 + rand() * 0.6;
@@ -1401,7 +1417,7 @@ export class Props {
   }
 
   /**
-   * ~110 moss-covered fallen logs lying in the forest (one instanced draw): the pine bark
+   * ~180 moss-covered fallen logs lying in the forest (one instanced draw): the pine bark
    * with dark-green moss painted on top in vertex colours and rotten pale-brown ends.
    * They break up the flat floor and block the low view; each one is
    * a row of low colliders the player steps around or jumps.
@@ -1463,14 +1479,14 @@ export class Props {
     const mat = barkMaterial().clone();
     mat.vertexColors = true;
     mat.color.setHex(0xc8bdb0);
-    const N = 115;
+    const N = 180;
     const logs = new InstancedSet([{ geometry: geo, material: mat }], N, true);
     const d = this.dummy;
     const tint = new THREE.Color();
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
     let tries = 0;
-    while (logs.count < N && tries < 40000) {
+    while (logs.count < N && tries < 90000) {
       tries++;
       const x = (rand() - 0.5) * 480;
       const z = (rand() - 0.5) * 480;

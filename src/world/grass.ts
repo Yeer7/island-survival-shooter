@@ -154,7 +154,7 @@ export class GrassField {
       const s = 0.9 + rand() * 0.3;
       const yaw = rand() * Math.PI * 2;
       const tint = 0.9 + rand() * 0.2;
-      if (this.terrain.surfaceAt(x, z) !== 'grass' || this.terrain.slope(x, z) >= 0.34) continue;
+      if (this.terrain.surfaceAt(x, z) !== 'grass' || this.terrain.slope(x, z) >= 0.48) continue;
       if (this.bare.some((b) => Math.hypot(x - b.x, z - b.z) < b.r)) continue;
       if (this.blocked?.(x, z)) continue;
       // Deep forest: the carpet breaks into tufts with natural clearings of dark soil.

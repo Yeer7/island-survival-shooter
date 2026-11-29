@@ -164,6 +164,9 @@ interface FallingTree {
   vel: number;
   landed: number;
   bounces: number;
+  /** How far the butt drops off the stump (m) and kicks back from it as the tree lands. */
+  drop: number;
+  kick: number;
 }
 
 
@@ -354,9 +357,9 @@ export class Forest {
     const CELL = 64;
     const plan = placed.map((p) => {
       const palm = p.kind === 'palm';
-      // Mixed tree by tree, about two broadleaves to every pine, the share drifting only
+      // Mixed tree by tree, ~78 % broadleaves to ~22 % pines, the share drifting only
       // gently from place to place (never a hard border between stands).
-      const pBroad = 0.67 + 0.12 * terrain.noise.noise(p.x * 0.01 - 11, p.z * 0.01 + 37);
+      const pBroad = 0.78 + 0.08 * terrain.noise.noise(p.x * 0.01 - 11, p.z * 0.01 + 37);
       const variant = palm ? TALL + Math.floor(rand() * 3) : (rand() < pBroad ? 2 : 0) + (rand() < 0.5 ? 0 : 1);
       return { ...p, variant, cell: `${variant}:${Math.floor(p.x / CELL)}:${Math.floor(p.z / CELL)}` };
     });
@@ -703,6 +706,7 @@ export class Forest {
     for (const p of parts) {
       const m = new THREE.Mesh(p === parts[0] ? this.barkAbove(t.variant, yTop) : p.geometry, p.material);
       m.castShadow = true;
+      m.receiveShadow = true;
       upper.add(m);
     }
     pivot.add(upper);
@@ -936,6 +940,7 @@ export class Forest {
     this.choppedStumps.set(i, stump);
     const butt = new THREE.Mesh(this.buildFoot(w, { from: w.cutM, bend: false, cap: 'bottom' }), w.foot.material);
     butt.castShadow = true;
+    butt.receiveShadow = true;
     w.upper.add(butt);
     const cut = w.cut;
     const base = new THREE.Vector3(t.x, t.y + cut, t.z);
@@ -944,8 +949,25 @@ export class Forest {
     group.quaternion.identity();
     pivot.position.set(0, 0, 0);
     const axis = new THREE.Vector3(dir.z, 0, -dir.x);
-    const f: FallingTree = { tree: t, group, pivot, axis, dir, base, rest: Math.PI / 2, cut, cutM: w.cutM, angle: 0.02 + w.lean * 0.8, vel: 0.25, landed: -1, bounces: 0 };
+    const f: FallingTree = { tree: t, group, pivot, axis, dir, base, rest: Math.PI / 2, cut, cutM: w.cutM, angle: 0.02 + w.lean * 0.8, vel: 0.25, landed: -1, bounces: 0, drop: 0, kick: 0 };
+    // Rest pose: the butt slides forward off the stump as the crown comes down, so
+    // the trunk lies on the ground along its length. Lower the butt step by step while the
+    // tree can still swing further down, keeping the deepest pose.
     f.rest = this.restAngle(f);
+    {
+      const kickFull = 1.0 * t.scale;
+      let best = { d: 0, a: f.rest };
+      for (let d = 0.05; d <= cut + 0.25; d += 0.05) {
+        f.drop = d;
+        f.kick = kickFull * Math.min(1, d / 0.3);
+        const a = this.restAngle(f);
+        if (a < best.a - 0.03) break;
+        best = { d, a };
+      }
+      f.drop = best.d;
+      f.kick = kickFull * Math.min(1, best.d / 0.3);
+      f.rest = best.a;
+    }
     this.falling.push(f);
     this.events.onFallStart(t);
     return true;
@@ -957,12 +979,18 @@ export class Forest {
   }
 
   /** World point of a model-space point on a falling tree at a given angle. */
-  private fallPoint(f: FallingTree, p: THREE.Vector3, angle: number, out: THREE.Vector3): THREE.Vector3 {
+  private fallPoint(f: FallingTree, p: THREE.Vector3, angle: number, out: THREE.Vector3, settle = 1): THREE.Vector3 {
     this.q.setFromAxisAngle(f.axis, angle);
     out.copy(p).multiplyScalar(f.tree.scale).applyAxisAngle(this.yAxis, f.tree.rotY);
     out.y -= f.cut;
-    out.applyQuaternion(this.q).add(f.base).addScaledVector(f.dir, this.slip(f, angle));
+    out.applyQuaternion(this.q).add(f.base).addScaledVector(f.dir, this.slip(f, angle) + f.kick * settle);
+    out.y -= f.drop * settle;
     return out;
+  }
+
+  /** 0 → 1 over the last part of the fall: the butt leaves the stump as the crown lands. */
+  private settleK(f: FallingTree): number {
+    return smoothstep(f.rest * 0.7, f.rest, f.angle);
   }
 
   /** Lowest surface a fallen trunk can lie on at (x, z). */
@@ -1045,7 +1073,9 @@ export class Forest {
       }
       this.q.setFromAxisAngle(f.axis, f.angle);
       f.pivot.quaternion.copy(this.q);
-      f.group.position.copy(f.base).addScaledVector(f.dir, this.slip(f, f.angle));
+      const e = this.settleK(f);
+      f.group.position.copy(f.base).addScaledVector(f.dir, this.slip(f, f.angle) + f.kick * e);
+      f.group.position.y -= f.drop * e;
     }
   }
 

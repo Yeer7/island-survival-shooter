@@ -214,7 +214,9 @@ export function buildBroadleafVariants(): PineVariant[] {
 
     // Clearance samples (model space) for resting the fallen tree on the ground.
     const spineSamples: { p: THREE.Vector3; r: number }[] = [];
-    for (let y = 1; y <= H; y += 0.9) spineSamples.push({ p: spine(y), r: y < v.clear ? radius(y) + 0.1 : 0.4 + 3.2 * Math.sin(Math.PI * Math.min(1, (y - v.clear) / (H - v.clear))) * 0.7 });
+    // Clearance for resting a fallen tree: the trunk below 60 % of the height, then only
+    // 0.25-0.45 m more (limbs bend and break), so the tree lies fully on the ground.
+    for (let y = 1; y <= H; y += 0.9) spineSamples.push({ p: spine(y), r: y < H * 0.6 ? radius(y) + 0.08 : radius(y) + 0.25 + 0.2 * THREE.MathUtils.smoothstep(y, H * 0.6, H) });
 
     const parts: InstancePart[] = [
       { geometry: wood, material: barkM },

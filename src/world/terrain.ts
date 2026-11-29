@@ -38,8 +38,8 @@ export class Terrain {
       wet: new THREE.Color(0xb59f6c),
       grass: new THREE.Color(0x80924e),
       // Damp forest floor: dark humus and leaf litter, patched with darker pine earth.
-      forest: new THREE.Color(0x2b331d),
-      humus: new THREE.Color(0x2a2317),
+      forest: new THREE.Color(0x3d4829),
+      humus: new THREE.Color(0x3a3022),
       rock: new THREE.Color(0x8a8781),
       dark: new THREE.Color(0x5f5c58),
       mud: new THREE.Color(0x6e6142),

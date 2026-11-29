@@ -59,42 +59,52 @@ function needleTexture(): THREE.CanvasTexture {
   const g = c.getContext('2d')!;
   const r = mulberry32(19);
   g.lineCap = 'round';
-  // Thin twigs first.
-  g.strokeStyle = '#3d2e1e';
-  g.lineWidth = 2;
-  g.beginPath();
-  g.moveTo(0, H / 2);
-  g.lineTo(W * 0.9, H / 2 + 4);
-  g.stroke();
-  for (let x = 20; x < W - 30; x += 22) {
-    const half = (H / 2 - 10) * (1 - (x / W) * 0.7);
-    for (const side of [-1, 1]) {
-      g.lineWidth = 1.2;
-      g.beginPath();
-      g.moveTo(x, H / 2);
-      g.lineTo(x + half * 0.7, H / 2 + side * half * 0.75);
-      g.stroke();
-    }
-  }
-  // Tufts of fine needles, with gaps between them so a spray never reads as a plate.
-  for (let k = 0; k < 200; k++) {
-    const x = Math.pow(r(), 0.8) * (W - 12) + 4;
-    const half = (H / 2 - 8) * (1 - (x / W) * 0.72);
-    const y = H / 2 + (r() * 2 - 1) * half;
-    const n = 7 + Math.floor(r() * 6);
-    const base = r() * 0.6 - 0.3;
+  // An open, airy spray: a thin, slightly crooked twig with alternate side twiglets of
+  // uneven length and angle, and separate tufts of needles at their tips and along them,
+  // with plenty of air between (no solid band down the middle).
+  const tuft = (x: number, y: number, dir: number, n: number) => {
     for (let i = 0; i < n; i++) {
-      const a = base + (i / n) * Math.PI * 2 * 0.5 - Math.PI * 0.25 + (r() - 0.5) * 0.4;
-      const len = 6 + r() * 8;
-      const s = 0.5 + r() * 0.5;
-      g.strokeStyle = `rgb(${Math.round(48 + 34 * s)},${Math.round(74 + 50 * s)},${Math.round(36 + 20 * s)})`;
-      g.lineWidth = 0.7 + r() * 0.5;
+      const a = dir + (r() - 0.5) * 2.2;
+      const len = 7 + r() * 9;
+      const s = 0.45 + r() * 0.55;
+      g.strokeStyle = `rgb(${Math.round(34 + 30 * s)},${Math.round(58 + 46 * s)},${Math.round(30 + 18 * s)})`;
+      g.lineWidth = 1.7 + r() * 0.8;
       g.beginPath();
       g.moveTo(x, y);
-      g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len * 0.9);
+      g.quadraticCurveTo(x + Math.cos(a) * len * 0.5, y + Math.sin(a) * len * 0.5 + 1.5, x + Math.cos(a) * len, y + Math.sin(a) * len + 2.5);
       g.stroke();
     }
+  };
+  const twigY = (x: number) => H / 2 + Math.sin(x * 0.03) * 4 + (x / W) * 6;
+  g.strokeStyle = '#3a2b1c';
+  g.lineWidth = 1.8;
+  g.beginPath();
+  g.moveTo(0, twigY(0));
+  for (let x = 8; x <= W * 0.88; x += 8) g.lineTo(x, twigY(x));
+  g.stroke();
+  let side = 1;
+  for (let x = 14 + r() * 8; x < W - 40; x += 16 + r() * 16) {
+    side = -side;
+    const half = (H / 2 - 12) * (1 - (x / W) * 0.6) * (0.55 + r() * 0.45);
+    const ang = side * (0.5 + r() * 0.5);
+    const ex = x + Math.cos(ang) * half;
+    const ey = twigY(x) + Math.sin(ang) * half;
+    g.strokeStyle = '#3a2b1c';
+    g.lineWidth = 1.0;
+    g.beginPath();
+    g.moveTo(x, twigY(x));
+    g.lineTo(ex, ey);
+    g.stroke();
+    // Tufts along and at the tip of the twiglet, gaps between them.
+    const nT = 3 + Math.floor(r() * 2);
+    for (let k = 1; k <= nT; k++) {
+      const f = k / nT;
+      tuft(x + (ex - x) * f, twigY(x) + (ey - twigY(x)) * f, ang * 0.6, 9 + Math.floor(r() * 6));
+    }
   }
+  // The leader's tip and a few tufts on the main twig.
+  for (let x = 30; x < W * 0.9; x += 40 + r() * 30) tuft(x, twigY(x), (r() - 0.5) * 0.6, 5 + Math.floor(r() * 4));
+  tuft(W * 0.9, twigY(W * 0.9), 0, 12);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.flipY = false;
@@ -112,8 +122,8 @@ export function needleMaterial(): THREE.MeshStandardMaterial {
 
 /** Tall forest pines: a clean trunk to ~5 m, a few dead stubs, then a high, wide crown. */
 const VARIANTS = [
-  { height: 17.0, seed: 5, branches: 21, clear: 2.0 },
-  { height: 19.5, seed: 13, branches: 23, clear: 2.8 },
+  { height: 17.0, seed: 5, branches: 21, clear: 4.0 },
+  { height: 19.5, seed: 13, branches: 23, clear: 4.8 },
 ];
 
 
@@ -184,7 +194,7 @@ export function buildPineVariants(): PineVariant[] {
     // the clear height (high, never in the face); the crown is wide through its upper part
     // so neighbouring crowns nearly meet overhead.
     const branchGeos: THREE.BufferGeometry[] = [];
-    const quads: { c: THREE.Vector3; a: THREE.Vector3; s: THREE.Vector3; len: number; w: number }[] = [];
+    const quads: { c: THREE.Vector3; a: THREE.Vector3; s: THREE.Vector3; len: number; w: number; sag?: number }[] = [];
     const twig = (from: THREE.Vector3, dir: THREE.Vector3, len: number, r0: number) => {
       // Open-ended and four-sided: the branch ends are hidden in the trunk and the needles.
       const g = new THREE.CylinderGeometry(r0 * 0.25, r0, len, 4, 1, true);
@@ -202,26 +212,31 @@ export function buildPineVariants(): PineVariant[] {
       const y = yLow + (H - 1.0 - yLow) * Math.pow(t, 0.85) + (r() - 0.5) * 0.15;
       const az = (k % 3) * 2.094 + level * 0.9 + (r() - 0.5) * 0.5;
       const dead = y < yLive;
-      if (dead && r() < 0.6) continue;
+      // Dead stubs are rare and short (never a row of straight spikes at face height).
+      if (dead && r() < 0.88) continue;
+      // Some whorls miss a branch: the crown is never a symmetric star.
+      if (!dead && r() < 0.18) continue;
       const u = Math.max(0, (y - yLive) / (H - yLive));
-      const len = dead ? 0.7 + r() * 0.7 : crownW(u) * (0.85 + r() * 0.3);
-      const droop = dead ? -0.05 - r() * 0.3 : -0.1 - r() * 0.15 + u * 0.2;
-      const dir = new THREE.Vector3(Math.cos(az), droop, Math.sin(az)).normalize();
+      const len = dead ? 0.35 + r() * 0.35 : crownW(u) * (0.65 + r() * 0.6);
+      // Natural sag: low, long branches hang, the young ones near the top lift.
+      const droop = dead ? -0.2 - r() * 0.3 : -0.32 - r() * 0.3 + u * 0.45;
+      const az2 = az + (r() - 0.5) * 0.7;
+      const dir = new THREE.Vector3(Math.cos(az2), droop, Math.sin(az2)).normalize();
       const c = spine(y);
-      const from = c.clone().addScaledVector(new THREE.Vector3(Math.cos(az), 0, Math.sin(az)), radius(y) * 0.7);
-      twig(from, dir, len, dead ? 0.04 : 0.06 + 0.05 * (1 - u));
+      const from = c.clone().addScaledVector(new THREE.Vector3(Math.cos(az2), 0, Math.sin(az2)), radius(y) * 0.7);
+      twig(from, dir, len, dead ? 0.03 : 0.06 + 0.05 * (1 - u));
       if (dead) continue;
-      // Needle sprays along the branch: a fan of tilted cards, two rows on long branches.
+      // Needle sprays: a few narrow, irregular cards scattered along the branch at random
+      // tilts and lengths, the outer ones hanging more.
       const side = new THREE.Vector3().crossVectors(dir, up).normalize();
       const norm = new THREE.Vector3().crossVectors(side, dir).normalize();
-      const rowsAlong = len > 2.2 ? [0.4, 0.78] : [0.55];
-      for (const along of rowsAlong) {
-        for (const tilt of [-0.85, -0.25, 0.3, 0.9]) {
-          const tt = tilt + (r() - 0.5) * 0.25;
-          const s2 = side.clone().multiplyScalar(Math.cos(tt)).addScaledVector(norm, Math.sin(tt));
-          const seg = len / rowsAlong.length;
-          quads.push({ c: from.clone().addScaledVector(dir, len * along), a: dir.clone(), s: s2, len: seg * 1.05 + 0.5, w: 0.75 + len * 0.22 });
-        }
+      const nCards = len > 2.2 ? 4 + Math.floor(r() * 2) : 2 + Math.floor(r() * 2);
+      for (let q = 0; q < nCards; q++) {
+        const along = 0.3 + (q / nCards) * 0.6 + r() * 0.12;
+        const tt = (r() - 0.5) * 2.6;
+        const s2 = side.clone().multiplyScalar(Math.cos(tt)).addScaledVector(norm, Math.sin(tt));
+        const a = dir.clone().applyAxisAngle(norm, (r() - 0.5) * 0.6).normalize();
+        quads.push({ c: from.clone().addScaledVector(dir, len * along), a, s: s2, len: len * (0.32 + r() * 0.25) + 0.45, w: (0.6 + len * 0.12) * (0.7 + r() * 0.5), sag: 0.18 + along * 0.22 });
       }
     }
     // The leader at the top: a spire of cards.
@@ -233,7 +248,10 @@ export function buildPineVariants(): PineVariant[] {
       quads.push({ c: top.clone().addScaledVector(dir, 0.3), a: dir, s: s2, len: 1.5, w: 0.8 });
     }
     const spineSamples: { p: THREE.Vector3; r: number }[] = [];
-    for (let y = 1; y <= H; y += 0.9) spineSamples.push({ p: spine(y), r: y < yLive ? radius(y) + 0.1 : 0.3 + crownW(Math.max(0, (y - yLive) / (H - yLive))) * 0.6 });
+    // Clearance for resting a fallen tree: the trunk itself below 60 % of the height, then only
+    // a little more (0.25-0.45 m) for the branches, which bend and break on the ground, so
+    // the tree lies on the floor instead of hanging on a solid crown.
+    for (let y = 1; y <= H; y += 0.9) spineSamples.push({ p: spine(y), r: y < H * 0.6 ? radius(y) + 0.08 : radius(y) + 0.25 + 0.2 * THREE.MathUtils.smoothstep(y, H * 0.6, H) });
     // Cards as one geometry; normals lean up so the sprays light like a canopy.
     const pos: number[] = [];
     const nor: number[] = [];
@@ -254,7 +272,7 @@ export function buildPineVariants(): PineVariant[] {
           .clone()
           .addScaledVector(q.a, (ua - 0.5) * q.len)
           .addScaledVector(q.s, (vs - 0.5) * q.w);
-        p.y -= ua * ua * q.len * 0.12;
+        p.y -= ua * ua * q.len * (q.sag ?? 0.12);
         pos.push(p.x, p.y, p.z);
         nor.push(n.x, n.y, n.z);
         uv.push(ua, vs);

@@ -73,8 +73,8 @@ const NIGHT_HORIZON = C(0x1c2a46);
 const SUN_LOW = C(0xff9a4a);
 const SUN_HIGH = C(0xfff1d6);
 const MOON_LIGHT = C(0xa9c0ec);
-const HEMI_DAY_SKY = C(0xb8c8c0);
-const HEMI_DAY_GROUND = C(0x2e3824);
+const HEMI_DAY_SKY = C(0xcfdcd6);
+const HEMI_DAY_GROUND = C(0x566446);
 const HEMI_NIGHT_SKY = C(0x41588e);
 const HEMI_NIGHT_GROUND = C(0x141a26);
 
@@ -191,7 +191,7 @@ export class DayNight {
     if (sunElev > -0.03) {
       this.keyDir.copy(this.sunDir);
       this.key.color.copy(this.sunColor);
-      this.key.intensity = 3.1 * smoothstep(-0.03, 0.14, sunElev);
+      this.key.intensity = 2.9 * smoothstep(-0.03, 0.14, sunElev);
     } else {
       this.keyDir.copy(this.moonDir);
       this.key.color.copy(MOON_LIGHT);
@@ -199,11 +199,11 @@ export class DayNight {
     }
     this.hemi.color.copy(HEMI_NIGHT_SKY).lerp(HEMI_DAY_SKY, this.daylight);
     this.hemi.groundColor.copy(HEMI_NIGHT_GROUND).lerp(HEMI_DAY_GROUND, this.daylight);
-    this.hemi.intensity = lerp(0.55, 0.62, this.daylight);
+    this.hemi.intensity = lerp(0.55, 1.05, this.daylight);
 
     this.fog.color.copy(this.horizon);
     // Daytime haze: layers of milky air between the trunks, thinning nothing up close.
-    this.fog.density = lerp(0.0036, 0.015, this.daylight);
+    this.fog.density = lerp(0.0036, 0.013, this.daylight);
     if (this.indoor) {
       // Inside the cave: dense blue-black fog, no sun or moon, a faint cold fill.
       this.fog.color.setHex(0x10161e);

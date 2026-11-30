@@ -8,7 +8,7 @@ import { detailTextures } from './textures';
 import { BUSH_CENTER, BUSH_STICKS, buildBushVariants, bushMaterials } from './bushes';
 import { buildBroadleafVariants, broadleafLeafMaterial } from './broadleaf';
 import { PALM_CUT, buildPalmVariants, palmMaterials, palmStumpGeometry } from './palms';
-import { PINE_CUT, TrunkSpec, barkMaterial, buildPineVariants, needleMaterial, pineCutMaterial, pineStumpGeometry } from './pines';
+import { PINE_CUT, TrunkSpec, barkMaterial, pineCutMaterial, pineStumpGeometry } from './pines';
 import { SEA_LEVEL } from './terrain';
 import { celandineGeometry, floraTexture, flowerPatchGeometry, keepFrontNormals, periwinkleGeometry } from './flora';
 
@@ -235,6 +235,8 @@ export class Forest {
   private sets: InstancedSet[] = [];
   private treeSet: InstancedSet[] = [];
   private heights: number[] = [];
+  /** Number of tall (broadleaf) variants; palms follow them. */
+  private tallCount = 0;
   private stumps: InstancedSet;
   private palmStumps: InstancedSet;
   private falling: FallingTree[] = [];
@@ -248,17 +250,18 @@ export class Forest {
   private zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
   constructor(private terrain: Terrain, colliders: ColliderGrid, exclusions: Exclusion[], private events: ForestEvents, lib: AssetLibrary, count = 350, groves: { x: number; z: number; r0: number; r1: number; count: number }[] = []) {
-    // Variants: 0-1 tall pines, 2-3 tall broadleaves, 4-6 coconut palms; all built in code.
+    // Variants: the tall broadleaves first (the whole forest), then the beach's coconut
+    // palms; all built in code. No pines: pines.ts only lends its bark, cut and stump.
     const palmsV = buildPalmVariants();
-    const pinesV = buildPineVariants();
     const broadV = buildBroadleafVariants();
-    const tall = [...pinesV, ...broadV];
+    const tall = broadV;
     this.variants = [...tall.map((v) => v.standing), ...palmsV.map((v) => v.standing)];
     this.fallParts = [...tall.map((v) => v.falling), ...palmsV.map((v) => v.falling)];
     this.trunkSpecs = [...tall.map((v) => v.trunk), ...palmsV.map((v) => v.trunk)];
     this.spines = [...tall.map((v) => v.spine), ...palmsV.map((v) => v.spine)];
     this.heights = [...tall.map((v) => v.height), ...palmsV.map(() => PALM_HEIGHT)];
     const TALL = tall.length;
+    this.tallCount = TALL;
     this.variants.forEach((parts, v) => {
       for (const p of parts) {
         const sm = p.material as THREE.MeshStandardMaterial;
@@ -275,20 +278,8 @@ export class Forest {
       };
       lm.customProgramCacheKey = () => 'broadleaf-wind';
     }
-    addLeafTranslucency(needleMaterial());
     addLeafTranslucency(broadleafLeafMaterial());
     addLeafTranslucency(palmMaterials().frond);
-    // Needle sprays are double-sided cards: keep their up-leaning normal on both faces so
-    // the underside of a spray never turns black.
-    {
-      const nm = needleMaterial();
-      const windCompile = nm.onBeforeCompile;
-      nm.onBeforeCompile = (shader, renderer) => {
-        windCompile.call(nm, shader, renderer);
-        shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
-      };
-      nm.customProgramCacheKey = () => 'pine-needles-wind';
-    }
 
     const rand = mulberry32(4242);
     const placed: { x: number; z: number; kind: 'pine' | 'palm' }[] = [];
@@ -365,10 +356,8 @@ export class Forest {
     const CELL = 40;
     const plan = placed.map((p) => {
       const palm = p.kind === 'palm';
-      // Mixed tree by tree, ~78 % broadleaves to ~22 % pines, the share drifting only
-      // gently from place to place (never a hard border between stands).
-      const pBroad = 0.78 + 0.08 * terrain.noise.noise(p.x * 0.01 - 11, p.z * 0.01 + 37);
-      const variant = palm ? TALL + Math.floor(rand() * 3) : (rand() < pBroad ? 2 : 0) + (rand() < 0.5 ? 0 : 1);
+      // Every forest tree is one of the broadleaf variants; palms only on the beach.
+      const variant = palm ? TALL + Math.floor(rand() * 3) : Math.floor(rand() * TALL);
       return { ...p, variant, cell: `${variant}:${Math.floor(p.x / CELL)}:${Math.floor(p.z / CELL)}` };
     });
     const counts = new Map<string, number>();
@@ -413,7 +402,7 @@ export class Forest {
       const variant = p.variant;
       const y = terrain.height(p.x, p.z) - 0.1;
       const height = this.heights[variant] * scale;
-      const broad = variant >= 2 && variant < TALL;
+      const broad = variant < TALL;
       const collider = colliders.add({ x: p.x, z: p.z, r: (palm ? 0.32 : 0.5) * scale, y0: y, y1: y + height, kind: 'tree', ref: i });
       // A palm comes down in 3 axe blows; a pine takes 4.
       const hp = 100;
@@ -469,12 +458,12 @@ export class Forest {
   /** Builds the chopping materials once so their shaders compile at load, not mid-play. */
   makeWarmupObject(): THREE.Object3D {
     const g = new THREE.Group();
-    for (const v of [0, 2, this.variants.length - 1]) {
+    for (const v of [0, Math.min(1, this.tallCount - 1), this.variants.length - 1]) {
       const bark = this.variants[v][0].material as THREE.Material;
       void bark;
       const box = new THREE.BoxGeometry(0.1, 0.1, 0.1);
       box.setAttribute('aWood', new THREE.Float32BufferAttribute(new Float32Array(box.attributes.position.count), 1));
-      g.add(new THREE.Mesh(box, this.footMaterial(v < 4 ? 'pine' : 'palm', bark)));
+      g.add(new THREE.Mesh(box, this.footMaterial(v < this.tallCount ? 'pine' : 'palm', bark)));
       for (const p of this.variants[v]) g.add(new THREE.Mesh(p.geometry, p.material));
     }
     for (const m of [pineCutMaterial(), palmMaterials().cut]) g.add(new THREE.Mesh(new THREE.CircleGeometry(0.1, 6), m));

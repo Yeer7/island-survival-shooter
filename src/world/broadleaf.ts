@@ -90,7 +90,9 @@ export function broadleafLeafMaterial(): THREE.MeshStandardMaterial {
 }
 
 const VARIANTS = [
+  { height: 15.0, seed: 23, limbs: 6, clear: 3.2 },
   { height: 17.5, seed: 41, limbs: 6, clear: 3.4 },
+  { height: 18.8, seed: 83, limbs: 7, clear: 3.8 },
   { height: 20.5, seed: 59, limbs: 7, clear: 4.2 },
 ];
 

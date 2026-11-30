@@ -1522,84 +1522,123 @@ export class Props {
   }
 
   /**
-   * ~180 moss-covered fallen logs lying in the forest (one instanced draw): the pine bark
-   * with dark-green moss painted on top in vertex colours and rotten pale-brown ends.
-   * They break up the flat floor and block the low view; each one is
-   * a row of low colliders the player steps around or jumps.
+   * ~110 fallen logs lying in the forest, built like the logs the player carries: a clean
+   * 14-sided bark tube (continuous u 0..2, bark v in metres, analytic normals) with only a
+   * whisper of bow and girth change, pale ring-cut ends, and an olive moss tint on the upper
+   * side in vertex colours over a near-white base so the bark stays readable. Three length
+   * classes (so the bark is never stretched), two draws each. Each log is set on the ground
+   * along its length (rejected where the ground under it bends too much) and blocks as a row
+   * of low colliders.
    */
   private buildFallenLogs(terrain: Terrain, colliders: ColliderGrid, rand: () => number, nearTree: (x: number, z: number, r: number) => boolean, excluded: (x: number, z: number, pad?: number) => boolean, blocked: (x: number, z: number) => boolean): void {
-    // Unit log along +X: length 1 (-0.5..0.5), radius 1, irregular section.
-    const lr = mulberry32(2718);
-    const ph = [lr() * 6, lr() * 6, lr() * 6];
-    const body = new THREE.CylinderGeometry(1, 1, 1, 12, 12, false);
-    body.rotateZ(Math.PI / 2);
-    {
-      const p = body.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i);
-        const y = p.getY(i);
-        const z = p.getZ(i);
-        const a = Math.atan2(z, y);
-        const rr = Math.hypot(y, z);
-        if (rr < 1e-3) continue;
-        const k = 1 + 0.07 * Math.sin(a * 3 + ph[0]) + 0.05 * Math.sin(a * 5 + x * 9 + ph[1]) - 0.08 * Math.abs(x) + 0.04 * Math.sin(x * 14 + ph[2]);
-        p.setY(i, y * k);
-        p.setZ(i, z * k);
-      }
-      body.computeVertexNormals();
-    }
-    const geo = body.toNonIndexed();
-    geo.deleteAttribute('uv');
-    // Bark UVs from the cylinder coordinates (around, along), and the moss in colours.
-    {
-      const p = geo.attributes.position;
-      const n = geo.attributes.normal;
-      const uv = new Float32Array(p.count * 2);
-      const col = new Float32Array(p.count * 3);
-      const bark = new THREE.Color(0.86, 0.82, 0.78);
-      const moss = new THREE.Color(0.2, 0.33, 0.12);
-      const mossDeep = new THREE.Color(0.13, 0.22, 0.09);
-      const rot = new THREE.Color(0.62, 0.5, 0.38);
+    const SIDES = 14;
+    const bark = barkMaterial().clone();
+    bark.vertexColors = true;
+    bark.color.setHex(0xffffff);
+    const cutMat = pineCutMaterial();
+    // Olive moss (0.52, 0.66, 0.36) as a tint; the vertex colour multiplies the dark bark map, so
+    // it is lifted ×1.9 to read as green moss rather than darker bark.
+    const mossC = new THREE.Color(0.52 * 1.9, 0.66 * 1.9, 0.36 * 1.9);
+    /** A log of length L along +X, radius 1 (scaled per instance), centred on the origin. */
+    const build = (L: number, seed: number): InstancePart[] => {
+      const lr = mulberry32(seed);
+      const ph = [lr() * 6, lr() * 6, lr() * 6];
+      const rows = Math.max(6, Math.round(L * 1.6));
+      const pos: number[] = [];
+      const nor: number[] = [];
+      const uv: number[] = [];
+      const col: number[] = [];
+      const idx: number[] = [];
       const c = new THREE.Color();
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i);
-        const y = p.getY(i);
-        const z = p.getZ(i);
-        uv[i * 2] = (Math.atan2(z, y) / (Math.PI * 2) + 0.5) * 3;
-        uv[i * 2 + 1] = x * 4.5;
-        const ny = n.getY(i);
-        const end = Math.abs(n.getX(i)) > 0.9 && Math.abs(x) > 0.45;
-        if (end) c.copy(rot);
-        else {
-          // Moss on the upper side, in patches, creeping down the flanks here and there.
-          const patch = 0.5 + 0.5 * Math.sin(x * 11 + ph[0]) * Math.cos(Math.atan2(z, y) * 2 + x * 5 + ph[1]);
-          const m = THREE.MathUtils.smoothstep(ny + patch * 0.55, 0.15, 0.75);
-          c.copy(bark).lerp(patch > 0.6 ? mossDeep : moss, m);
+      const radius = (t: number, phi: number) => 1 + 0.025 * Math.sin(phi * 2 + ph[0]) + 0.02 * Math.sin(t * 5 + ph[1]) - 0.06 * t;
+      const bow = (t: number) => 0.05 * Math.sin(Math.PI * t);
+      for (let i = 0; i <= rows; i++) {
+        const t = i / rows;
+        const x = (t - 0.5) * L;
+        for (let j = 0; j <= SIDES; j++) {
+          const phi = (j / SIDES) * Math.PI * 2;
+          const cy = Math.cos(phi);
+          const cz = Math.sin(phi);
+          const rr = radius(t, phi);
+          pos.push(x, cy * rr + bow(t), cz * rr);
+          nor.push(0, cy, cz);
+          uv.push((j / SIDES) * 2, (x + L / 2) / 1.4);
+          // Neutral bark (0.95-1.05) with soft olive moss on top, in patches along the log.
+          const patch = 0.5 + 0.5 * Math.sin(x * 1.7 + ph[2]) * Math.cos(phi * 1.5 + x * 0.6);
+          const m = THREE.MathUtils.smoothstep(cy + patch * 0.35, 0.35, 0.95) * 0.85;
+          const b = 0.95 + 0.1 * (0.5 + 0.5 * Math.sin(x * 3.1 + phi * 3 + ph[0]));
+          c.setScalar(b).lerp(mossC, m);
+          col.push(c.r, c.g, c.b);
         }
-        c.toArray(col, i * 3);
       }
-      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    }
-    const mat = barkMaterial().clone();
-    mat.vertexColors = true;
-    mat.color.setHex(0xc8bdb0);
-    const N = 180;
-    const logs = new InstancedSet([{ geometry: geo, material: mat }], N, true);
+      const row = SIDES + 1;
+      for (let i = 0; i < rows; i++)
+        for (let j = 0; j < SIDES; j++) {
+          const a = i * row + j;
+          const b = a + row;
+          idx.push(a, a + 1, b, b, a + 1, b + 1);
+        }
+      const body = new THREE.BufferGeometry();
+      body.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      body.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      body.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      body.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      body.setIndex(idx);
+      // Ring-cut ends: discs matching the end rings, very slightly domed.
+      const cp: number[] = [];
+      const cn: number[] = [];
+      const cu: number[] = [];
+      const ci: number[] = [];
+      for (const end of [0, 1]) {
+        const t = end;
+        const x = (t - 0.5) * L;
+        const sgn = end ? 1 : -1;
+        const base = cp.length / 3;
+        cp.push(x + sgn * 0.04, bow(t), 0);
+        cn.push(sgn, 0, 0);
+        cu.push(0.5, 0.5);
+        for (let j = 0; j <= SIDES; j++) {
+          const phi = (j / SIDES) * Math.PI * 2;
+          const rr = radius(t, phi);
+          cp.push(x, Math.cos(phi) * rr + bow(t), Math.sin(phi) * rr);
+          cn.push(sgn, 0, 0);
+          cu.push(0.5 + Math.cos(phi) * 0.48, 0.5 + Math.sin(phi) * 0.48);
+        }
+        for (let j = 0; j < SIDES; j++) {
+          if (end) ci.push(base, base + 1 + j, base + 2 + j);
+          else ci.push(base, base + 2 + j, base + 1 + j);
+        }
+      }
+      const caps = new THREE.BufferGeometry();
+      caps.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3));
+      caps.setAttribute('normal', new THREE.Float32BufferAttribute(cn, 3));
+      caps.setAttribute('uv', new THREE.Float32BufferAttribute(cu, 2));
+      caps.setIndex(ci);
+      return [
+        { geometry: body, material: bark },
+        { geometry: caps, material: cutMat },
+      ];
+    };
+    const CLASSES = [4.5, 6.5, 8.5];
+    const N = 110;
+    const sets = CLASSES.map((L, k) => new InstancedSet(build(L, 2718 + k * 31), N, true));
     const d = this.dummy;
     const tint = new THREE.Color();
     const q = new THREE.Quaternion();
     const e = new THREE.Euler();
+    let placed = 0;
     let tries = 0;
-    while (logs.count < N && tries < 90000) {
+    while (placed < N && tries < 120000) {
       tries++;
       const x = (rand() - 0.5) * 480;
       const z = (rand() - 0.5) * 480;
       if (terrain.surfaceAt(x, z) !== 'grass' || excluded(x, z, 3) || blocked(x, z) || terrain.isInLake(x, z)) continue;
       // In the forest: a tree near, but none under the log.
       if (!nearTree(x, z, 7)) continue;
-      const len = 3.5 + rand() * 5.5;
-      const r = 0.22 + rand() * 0.22;
+      const cls = Math.floor(rand() * CLASSES.length);
+      const sx = 0.9 + rand() * 0.2;
+      const len = CLASSES[cls] * sx;
+      const r = 0.2 + rand() * 0.18;
       const yaw = rand() * Math.PI;
       const ax = Math.cos(yaw);
       const az = -Math.sin(yaw);
@@ -1607,29 +1646,36 @@ export class Props {
       const z0 = z - (az * len) / 2;
       const x1 = x + (ax * len) / 2;
       const z1 = z + (az * len) / 2;
-      let clear = true;
-      for (let k = 0; k <= 4 && clear; k++) {
-        const t = k / 4;
-        const px = x0 + (x1 - x0) * t;
-        const pz = z0 + (z1 - z0) * t;
-        if (nearTree(px, pz, r + 0.9) || terrain.slope(px, pz) > 0.3 || blocked(px, pz)) clear = false;
-      }
-      if (!clear) continue;
       const h0 = terrain.height(x0, z0);
       const h1 = terrain.height(x1, z1);
-      const hm = terrain.height(x, z);
+      // The ground along the log against the straight line between its ends: the log rests
+      // on the highest bumps, and is rejected where it would bridge a dip or bury a hump.
+      let ok = true;
+      let hi = -Infinity;
+      let lo = Infinity;
+      for (let k = 0; k <= 8 && ok; k++) {
+        const t = k / 8;
+        const px = x0 + (x1 - x0) * t;
+        const pz = z0 + (z1 - z0) * t;
+        if (nearTree(px, pz, r + 0.9) || terrain.slope(px, pz) > 0.22 || blocked(px, pz)) ok = false;
+        const dev = terrain.height(px, pz) - (h0 + (h1 - h0) * t);
+        hi = Math.max(hi, dev);
+        lo = Math.min(lo, dev);
+      }
+      if (!ok || hi - lo > r * 0.7) continue;
       const pitch = Math.atan2(h1 - h0, len);
-      // Sunk ~30 % of its radius, and never above the ground in the middle.
-      const y = Math.min((h0 + h1) / 2, hm) + r * 0.7;
+      // Sunk ~28 % of the radius into the highest ground under it.
+      const y = (h0 + h1) / 2 + hi + r * 0.72;
       d.position.set(x, y, z);
       e.set(0, yaw, pitch, 'YZX');
       q.setFromEuler(e);
-      // A slight roll so the stubs and moss do not all face the same way.
-      d.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (rand() - 0.5) * 0.8));
-      d.scale.set(len, r, r);
+      // A slight roll so the moss is never on exactly the same side.
+      d.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (rand() - 0.5) * 0.5));
+      d.scale.set(sx, r, r);
       d.updateMatrix();
-      tint.setScalar(0.8 + rand() * 0.3);
-      logs.push(d.matrix, tint);
+      tint.setScalar(0.92 + rand() * 0.14);
+      sets[cls].push(d.matrix, tint);
+      placed++;
       this.logSpots.push({ x, z, ax, az, len, r });
       const top = y + r * 0.95;
       const nc = Math.max(2, Math.round(len / (r * 1.6)));
@@ -1638,7 +1684,7 @@ export class Props {
         colliders.add({ x: x + ax * len * t * 0.92, z: z + az * len * t * 0.92, r: r * 0.95, y0: y - r, y1: top, kind: 'rock', ref: 0 });
       }
     }
-    logs.finish(this.group);
+    for (const st of sets) st.finish(this.group);
   }
 
   /** Skips the shrub cells the fog has already swallowed (they are small: a shorter range). */

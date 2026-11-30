@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { AssetLibrary } from '../assets/assets';
 import { mulberry32 } from '../core/math';
 import { Terrain } from './terrain';
-import { addLeafTranslucency, addWind } from './vegetation';
+import { addWind } from './vegetation';
 import { keepFrontNormals } from './flora';
 
 const CELL = 6;
@@ -62,7 +62,6 @@ export class GrassField {
     // DoubleSide normally flips the normal on back faces, which would point it down and
     // turn those blades black. Keep the up-normal on both sides.
     keepFrontNormals(mat, 'grass-blades');
-    addLeafTranslucency(mat);
     this.mesh = new THREE.InstancedMesh(geo, mat, CAPACITY);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3);
@@ -110,13 +109,13 @@ export class GrassField {
       d.updateMatrix();
       d.matrix.toArray(m, n * 16);
       // A living green per tuft (between #4f782b and #6c9638, relative to the ramp), leaning
-      // gently toward the ground's hue, in soft darker/lighter patches; ~5 % dry straw.
+      // gently toward the ground's hue, in soft darker/lighter patches; ~3 % dry straw.
       this.terrain.colorAt(x, z, this.col);
       const top = Math.max(this.col.r, this.col.g, this.col.b, 1e-3);
       const live = rand();
       const patch = 0.88 + 0.24 * (this.terrain.noise.noise(x * 0.12 - 9, z * 0.12 + 4) * 0.5 + 0.5);
       const bright = patch * tint * THREE.MathUtils.lerp(1, 0.92, THREE.MathUtils.smoothstep(forest, 0.2, 0.8));
-      const dry = rand() < 0.05;
+      const dry = rand() < 0.03;
       const gr = THREE.MathUtils.lerp(0.75, 1, live) * THREE.MathUtils.lerp(1, this.col.r / top, 0.15);
       const gg = THREE.MathUtils.lerp(0.82, 1, live) * THREE.MathUtils.lerp(1, this.col.g / top, 0.15);
       const gb = THREE.MathUtils.lerp(0.78, 1, live) * THREE.MathUtils.lerp(1, this.col.b / top, 0.15);
@@ -184,8 +183,8 @@ export class GrassField {
 /**
  * One opaque tuft: 16 curved blades of 2 segments and a sharp tip (3 triangles each),
  * rooted over a small disc and fanned outward at varied angles, wide at the base
- * (3.2-4.4 cm) narrowing to a point, 0.36-0.58 m tall. Vertex colours ramp from #5d7244
- * at the root through #98b366 to #dcf0a8 at the tip; normals lean up so the blades take
+ * (3.2-4.4 cm) narrowing to a point, 0.36-0.58 m tall. Vertex colours ramp from #4e6a32
+ * at the root through #789e44 to #a9cc68 at the tip (a rich natural green, no pale tips); normals lean up so the blades take
  * the ground's light on both faces.
  */
 function denseTuftGeometry(): THREE.BufferGeometry {
@@ -194,9 +193,9 @@ function denseTuftGeometry(): THREE.BufferGeometry {
   const nor: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
-  const root = new THREE.Color(0x5d7244);
-  const mid = new THREE.Color(0x98b366);
-  const tipC = new THREE.Color(0xdcf0a8);
+  const root = new THREE.Color(0x4e6a32);
+  const mid = new THREE.Color(0x789e44);
+  const tipC = new THREE.Color(0xa9cc68);
   const c = new THREE.Color();
   const ramp = (t: number, tipW: number) => (t < 0.55 ? c.copy(root).lerp(mid, t / 0.55) : c.copy(mid).lerp(tipC, ((t - 0.55) / 0.45) * tipW));
   const up = new THREE.Vector3(0, 1, 0);
